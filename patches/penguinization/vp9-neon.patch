@@ -1,0 +1,18 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Drop the redundant VP9 NEON runtime check
+
+Remove the redundant NEON check when preparing the VP9 decoder.
+The existing __ARM_NEON__ guard excludes x86_64 and NEON is part
+of the arm64-v8a ABI.
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/buildSrc/src/main/kotlin/tgx/gradle/task/PatchJetpackMediaTask.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/task/PatchJetpackMediaTask.kt
+@@ -105,4 +105,6 @@
+     return source
+       .replace("\r\n", "\n")
++      .replaceOnce("#include <cpu-features.h>\n", "")
++      .replaceOnce("  if (!(android_getCpuFeatures() & ANDROID_CPU_ARM_FEATURE_NEON)) return 0;\n", "")
+       .replaceOnce(
+         "struct JniFrameBuffer {\n",

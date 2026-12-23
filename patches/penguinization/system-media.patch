@@ -1,0 +1,104 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] use media libraries from freedesktop runtime
+
+link the media code to flac, ogg, opusfile, opus, lz4 and the webp
+decoder from the freedesktop runtime
+
+stage only their headers for the ndk build
+
+read the webp version from gradle because we don't bundle sources
+
+keep the customized opus build for calls
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -598,19 +598,7 @@
+     // WebP version
+
+-    val webpGit = providers.of(GitInformationSource::class) {
+-      parameters.module = layout.projectDirectory.dir("jni/third_party/webp")
+-    }.get()
+-    buildConfigString("WEBP_COMMIT", webpGit.commitHashShort)
+-    buildConfigString("WEBP_COMMIT_URL", webpGit.commitUrl)
+-    val webpDecoder = layout.projectDirectory.file("jni/third_party/webp/src/dec/vp8i_dec.h").asFile
+-    val webpDecoderHeader = requireFile(webpDecoder).readText()
+-    val webpVersion = listOf("MAJ", "MIN", "REV").joinToString(".") { part ->
+-      Regex("^#define DEC_${part}_VERSION (\\d+)$", RegexOption.MULTILINE)
+-        .find(webpDecoderHeader)
+-        ?.groupValues
+-        ?.get(1)
+-        ?: fatal("WebP version not found!")
+-    }
+-    buildConfigString("WEBP_VERSION", webpVersion)
++    buildConfigString("WEBP_COMMIT", "Freedesktop")
++    buildConfigString("WEBP_COMMIT_URL", "https://github.com/webmproject/libwebp")
++    buildConfigString("WEBP_VERSION", providers.gradleProperty("webpVersion").get())
+
+     // Set application version
+--- a/app/jni/CMakeLists.txt
++++ b/app/jni/CMakeLists.txt
+@@ -137,9 +137,8 @@
+ include("${PROJECT_SOURCE_DIR}/BuildOpus.cmake")
+
+-# ogg
+-include("${PROJECT_SOURCE_DIR}/BuildOgg.cmake")
+-
+-# flac
+-include("${PROJECT_SOURCE_DIR}/BuildFlac.cmake")
++execute_process(COMMAND pkg-config --variable=libdir liblz4
++  OUTPUT_VARIABLE SYSTEM_LIBDIR OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
++file(COPY /usr/include/FLAC /usr/include/ogg /usr/include/opus /usr/include/webp
++  /usr/include/lz4.h DESTINATION "${CMAKE_BINARY_DIR}/system")
+
+ # jni-utils
+@@ -161,18 +160,7 @@
+ endif()
+
+-# opusfile
+-include("${PROJECT_SOURCE_DIR}/BuildOpusfile.cmake")
+-
+-# lz4
+-include("${PROJECT_SOURCE_DIR}/BuildLz4.cmake")
+-
+ # libprisma
+ include("${PROJECT_SOURCE_DIR}/BuildPrisma.cmake")
+
+-# webp
+-if (${USE_WEBP})
+-  include("${PROJECT_SOURCE_DIR}/BuildWebp.cmake")
+-endif()
+-
+ # ffmpeg
+ foreach(FFMPEG_LIB IN LISTS FFMPEG_LIBS)
+@@ -238,4 +226,6 @@
+ target_include_directories(${NATIVE_LIB} PRIVATE
+   /app/include
++  "${CMAKE_BINARY_DIR}/system"
++  "${CMAKE_BINARY_DIR}/system/opus"
+   "${THIRDPARTY_DIR}/telegram_intro"
+   "${ANDROIDX_MEDIA_DIR}"
+@@ -274,19 +264,12 @@
+   tdjni
+   jni-utils
+-  FLAC
+   yuv
+   vpx
+-  ogg
+-  opusfile
+-  opus
+-  lz4
+   prisma
+   /app/lib/libtlottie.so
+ )
+-if (${USE_WEBP})
+-  target_link_libraries(${NATIVE_LIB} webpdecoder_static)
+-else()
+-  target_compile_definitions(${NATIVE_LIB} PRIVATE NO_WEBP)
+-endif()
++foreach(lib FLAC ogg opusfile opus lz4 webpdecoder)
++  target_link_libraries(${NATIVE_LIB} "${SYSTEM_LIBDIR}/lib${lib}.so")
++endforeach()
+ foreach(ffmpeg_lib ${FFMPEG_LIBS})
+   target_link_libraries(${NATIVE_LIB} "${ffmpeg_lib}")
