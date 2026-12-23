@@ -1,0 +1,28 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] implement Objects.checkIndex java method
+
+reference:
+https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html#checkIndex(int,int)
+
+this method is required to run telegramx
+
+fixes following error:
+NoSuchMethodError: No static method checkIndex(II)I in class Ljava/util/Objects;
+
+upstreaming:
+https://gitlab.com/android_translation_layer/art_standalone/-/merge_requests/57
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/libcore/ojluni/src/main/java/java/util/Objects.java
++++ b/libcore/ojluni/src/main/java/java/util/Objects.java
+@@ -291,3 +291,9 @@
+         return obj;
+     }
++
++    public static int checkIndex(int index, int length) {
++        if (index < 0 || index >= length)
++            throw new IndexOutOfBoundsException("Index " + index + " out of bounds for length " + length);
++        return index;
++    }
+ }
