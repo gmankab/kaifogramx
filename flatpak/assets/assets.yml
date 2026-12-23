@@ -1,0 +1,16 @@
+name: assets
+build-options:
+  no-debuginfo: true
+buildsystem: simple
+sources:
+  - type: file
+    path: ../../assets/io.github.gmankab.kaifogramx.desktop
+  - type: script
+    dest-filename: kaifogramx
+    commands:
+      - exec /app/bin/android-translation-layer
+        --gapplication-app-id="$FLATPAK_ID"
+        /app/share/kaifogramx/tgx.apk "$@"
+build-commands:
+  - install -Dm755 kaifogramx /app/bin/kaifogramx
+  - install -Dm644 io.github.gmankab.kaifogramx.desktop -t /app/share/applications
