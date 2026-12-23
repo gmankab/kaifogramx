@@ -1,0 +1,46 @@
+id: io.github.gmankab.kaifogramx
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.openjdk25
+  - org.freedesktop.Sdk.Extension.rust-stable
+build-options:
+  prepend-path: /usr/lib/sdk/openjdk25/bin
+  env:
+    JAVA_HOME: /usr/lib/sdk/openjdk25/jvm/openjdk-25
+command: kaifogramx
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+cleanup:
+  - /android-sdk
+  - /include
+  - /bin/dx
+  - '*.a'
+  - '*.la'
+  - /lib/libopenxr_loader.so*
+  - /lib/cmake
+  - /lib/girepository-1.0
+  - /lib/java/core-all_classes.jar
+  - /lib/java/core-junit_classes.jar
+  - /lib/java/junit-runner_classes.jar
+  - /lib/java/dx.jar
+  - /lib/pkgconfig
+  - /share/java
+  - /share/doc
+  - /share/gir-1.0
+  - /share/man
+  - /share/vala
+  - /etc/ssl/certs/java/cacerts.bks
+modules:
+  - flatpak/atl/atl.yml
+  - flatpak/android-sdk/android-sdk.yml
+  - flatpak/gradle/gradle.yml
+  - flatpak/tlottie/tlottie.yml
+  - flatpak/tgx/tgx.yml
+  - flatpak/assets/assets.yml
