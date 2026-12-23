@@ -1,0 +1,34 @@
+- type: patch
+  path: ../../patches/webrtc/linux-cpu-detection.patch
+  dest: app/jni/tgvoip/third_party/webrtc
+- type: patch
+  paths:
+    - ../../patches/penguinization/local-properties.patch
+    - ../../patches/penguinization/aapt2.patch
+    - ../../patches/penguinization/ndk-r31.patch
+    - ../../patches/penguinization/ffmpeg-clang.patch
+    - ../../patches/penguinization/vp9-neon.patch
+    - ../../patches/penguinization/cpu-features.patch
+    - ../../patches/penguinization/native-tlottie.patch
+    - ../../patches/penguinization/system-media.patch
+    - ../../patches/penguinization/system-libsrtp.patch
+    - ../../patches/penguinization/apk-excludes.patch
+- type: patch
+  paths:
+    - ../../patches/privacy/api-credentials.patch
+    - ../../patches/privacy/pkgid.patch
+    - ../../patches/privacy/signature.patch
+    - ../../patches/privacy/installer.patch
+    - ../../patches/privacy/git-metadata.patch
+    - ../../patches/privacy/emulator.patch
+    - ../../patches/privacy/crash.patch
+    - ../../patches/privacy/debugbuild.patch
+    - ../../patches/privacy/app-version.patch
+    - ../../patches/privacy/push-service.patch
+- type: patch
+  paths:
+    - ../../patches/degoogle/recaptcha.patch
+    - ../../patches/degoogle/play-integrity.patch
+    - ../../patches/degoogle/safetynet.patch
+    - ../../patches/degoogle/firebase-push-stub.patch
+    - ../../patches/degoogle/firebase-messaging.patch
