@@ -1,0 +1,35 @@
+From: gmanka <gmankab@gmail.com>
+Date: Tue, 22 Dec 2026 15:01:07 +0500
+Subject: [PATCH] implement __pwrite_chk method
+
+this method is required to for tdlib to run telegramx
+
+affected library: libtdjni.so
+
+reference:
+https://android.googlesource.com/platform/bionic/+/master/libc/bionic/fortify.cpp#194
+
+crash log:
+```
+java.lang.UnsatisfiedLinkError: Cannot load library:
+apkenv_reloc_library[1875]: cannot locate symbol
+"__pwrite_chk" referenced by "libtdjni.so"
+```
+
+upstreaming:
+https://gitlab.com/android_translation_layer/bionic_translation/-/merge_requests/31
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/libc/libc-chk.c
++++ b/libc/libc-chk.c
+@@ -235,2 +235,9 @@
+ 	return write(fd, buf, count);
++}
++
++ssize_t bionic___pwrite_chk(int fd, const void *buf, size_t count, off_t offset, size_t buf_size)
++{
++	if (count > buf_size || count > SSIZE_MAX)
++		abort();
++	return pwrite(fd, buf, count, offset);
+ }
