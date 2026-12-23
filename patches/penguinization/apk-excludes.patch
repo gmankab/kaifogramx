@@ -1,0 +1,15 @@
+From: gmanka <gmankab@gmail.com>
+Date: Tue, 22 Dec 2026 15:15:08 +0500
+Subject: [PATCH 10/10] exclude linux libs from apk
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -414,2 +414,6 @@
+ android {
++  packaging.jniLibs.excludes.addAll(listOf(
++    "**/libtlottie.so", "**/libFLAC.so", "**/libogg.so", "**/libopusfile.so",
++    "**/libopus.so", "**/liblz4.so", "**/libwebpdecoder.so", "**/libsrtp2.so"
++  ))
+   namespace = "org.thunderdog.challegram"

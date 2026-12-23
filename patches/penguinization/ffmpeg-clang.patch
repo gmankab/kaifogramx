@@ -1,0 +1,17 @@
+From: gmanka <gmankab@gmail.com>
+Date: Wed, 23 Dec 2026 09:05:04 +0500
+Subject: [PATCH 4/10] build ffmpeg with clang23
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/buildSrc/src/main/kotlin/tgx/gradle/task/BuildFfmpegTask.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/task/BuildFfmpegTask.kt
+@@ -125,6 +125,6 @@
+         27 ->
+           prebuilt.resolve("lib/clang/18/lib/linux")
+-        30 ->
+-          prebuilt.resolve("lib/clang/21/lib/linux")
++        31 ->
++          prebuilt.resolve("lib/clang/23/lib/linux")
+         else ->
+           fatal("Unsupported NDK version: $ndkVersion")

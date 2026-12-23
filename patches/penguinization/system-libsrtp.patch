@@ -1,0 +1,17 @@
+From: gmanka <gmankab@gmail.com>
+Date: Tue, 22 Dec 2026 15:15:08 +0500
+Subject: [PATCH 9/10] use libsrtp2 from freedesktop runtime
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/app/jni/tgvoip/CMakeLists.txt
++++ b/app/jni/tgvoip/CMakeLists.txt
+@@ -9,6 +9,6 @@
+ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+
+-# srtp
+-include("${PROJECT_SOURCE_DIR}/BuildLibSRTP.cmake")
++add_library(srtp INTERFACE)
++target_link_libraries(srtp INTERFACE "${SYSTEM_LIBDIR}/libsrtp2.so")
+ # openh264
+ include("${PROJECT_SOURCE_DIR}/BuildOpenH264.cmake")

@@ -1,0 +1,25 @@
+From: gmanka <gmankab@gmail.com>
+Date: Wed, 23 Dec 2026 09:05:04 +0500
+Subject: [PATCH 3/10] set ndk r31 and api level 23
+
+this allows aarch64 native builds on aarch64 hardware
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/buildSrc/src/main/kotlin/tgx/gradle/Extensions.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/Extensions.kt
+@@ -331,4 +331,5 @@
+   this.ndkVersionMajor().let { major ->
+     when {
++      major >= 31 -> 23
+       major >= 27 -> 21
+       major >= 24 -> 19
+--- a/version.properties
++++ b/version.properties
+@@ -18,5 +18,5 @@
+ # https://developer.android.com/ndk/downloads/revision_history
+ version.cmake=3.22.1
+-version.ndk_primary=30.0.16248370
++version.ndk_primary=31.0.16996043
+ # The last release that supports android-16
+ version.ndk_legacy=23.2.8568313

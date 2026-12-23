@@ -1,0 +1,35 @@
+From: gmanka <gmankab@gmail.com>
+Date: Thu, 24 Dec 2026 01:18:01 +0500
+Subject: [PATCH 6/10] cmake: drop deprecated cpufeatures lib
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/app/jni/CMakeLists.txt
++++ b/app/jni/CMakeLists.txt
+@@ -310,3 +310,2 @@
+   android
+-  cpufeatures
+ )
+@@ -330,5 +329,2 @@
+   )
+ endif()
+-
+-include(AndroidNdkModules)
+-android_ndk_import_module_cpufeatures()
+\ No newline at end of file
+--- a/app/jni/tgvoip/BuildWebRTC.cmake
++++ b/app/jni/tgvoip/BuildWebRTC.cmake
+@@ -1273,3 +1273,2 @@
+   OpenSLES
+-  cpufeatures
+ )
+@@ -1283,3 +1282,2 @@
+   "${CMAKE_HOME_DIRECTORY}"
+-  "${ANDROID_NDK}/sources/android/cpufeatures"
+ )
+--- a/app/jni/tgvoip/CMakeLists.txt
++++ b/app/jni/tgvoip/CMakeLists.txt
+@@ -202,3 +202,2 @@
+   android
+-  cpufeatures
+ )
