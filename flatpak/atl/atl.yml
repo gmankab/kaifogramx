@@ -1,0 +1,247 @@
+name: atl
+buildsystem: simple
+modules:
+  - name: libmd
+    buildsystem: autotools
+    sources:
+      - type: archive
+        url: https://libbsd.freedesktop.org/releases/libmd-1.3.0.tar.xz
+        sha256: fc0f1eb6b6766470326f2c014693809190e67dba84274a6fbae9d4912d066706
+        x-checker-data:
+          type: anitya
+          project-id: 15525
+          stable-only: true
+          url-template: https://libbsd.freedesktop.org/releases/libmd-$version.tar.xz
+
+  - name: libbsd
+    sources:
+      - type: archive
+        url: https://libbsd.freedesktop.org/releases/libbsd-0.12.2.tar.xz
+        sha256: b88cc9163d0c652aaf39a99991d974ddba1c3a9711db8f1b5838af2a14731014
+        x-checker-data:
+          type: anitya
+          project-id: 1567
+          stable-only: true
+          url-template: https://libbsd.freedesktop.org/releases/libbsd-$version.tar.xz
+
+  - name: openxr
+    buildsystem: cmake-ninja
+    sources:
+      - type: git
+        url: https://github.com/KhronosGroup/OpenXR-SDK.git
+        tag: release-1.1.65
+        commit: 24a1f2b92d212501a2b1b8d30ffd53abf55fcfa8
+    config-opts:
+      - -DCMAKE_INSTALL_LIBDIR=lib
+
+  - name: wolfssl
+    buildsystem: autotools
+    config-opts:
+      - --enable-shared
+      - --disable-opensslall
+      - --disable-opensslextra
+      - --enable-aescbc-length-checks
+      - --enable-curve25519
+      - --enable-ed25519
+      - --enable-ed25519-stream
+      - --enable-oldtls
+      - --enable-base64encode
+      - --enable-tlsx
+      - --enable-scrypt
+      - --disable-examples
+      - --enable-crl
+      - --enable-jni
+      - --enable-sessioncerts
+    sources:
+      - type: git
+        url: https://github.com/wolfSSL/wolfssl.git
+        tag: v5.9.4-stable
+        commit: 3c5eead44904df64e6a5a1f4ebdce377d35a849a
+
+  - name: vixl
+    buildsystem: simple
+    only-arches:
+      - aarch64
+    build-commands:
+      - g++ $CXXFLAGS -std=c++17 -fPIC -shared -Isrc -DVIXL_INCLUDE_TARGET_A64 -DVIXL_CODE_BUFFER_MMAP src/*.cc src/aarch64/*.cc $LDFLAGS -o /app/lib/libvixl.so
+      - install -Dm644 -t /app/include/vixl src/*.h
+      - install -Dm644 -t /app/include/vixl/aarch64 src/aarch64/*.h
+    sources:
+      - type: archive
+        url: https://github.com/Linaro/vixl/archive/refs/tags/8.0.0.tar.gz
+        sha256: 6aebbebcd9b66686ea246b450af529e1fc50fe25209522cc9ab42beae2377d38
+
+  # copied from https://github.com/flathub/net.lutris.Lutris/blob/master/net.lutris.Lutris.yml
+  - name: libspeechd
+    config-opts:
+      - --disable-nls
+      - --disable-static
+      - --with-ibmtts=no
+      - --with-kali=no
+      - --with-baratinoo=no
+      - --with-voxin=no
+      - --without-flite
+      - --disable-python
+    cleanup:
+      - '*.la'
+      - '*.a'
+      - /include
+    sources:
+      - type: archive
+        url: https://github.com/brailcom/speechd/releases/download/0.12.1/speech-dispatcher-0.12.1.tar.gz
+        sha256: b14a5238d287d2dcce4dd42bbd66ca65fa228e7e683708267f7b34036f7ba4b4
+    modules:
+      # dotconf provides utility functions to parse config files. It's only linked with the speech-dispatcher server,
+      # which we aren't building, but it needs to exist to get past the ./configure step anyway
+      - name: dotconf
+        sources:
+          - type: archive
+            url: https://github.com/williamh/dotconf/archive/refs/tags/v1.4.1.tar.gz
+            sha512: a6cada8621295b268d4b4fd85bc0c207e78324c9e84754ead2fdf6c1598ec8bdf626f9c24e66063d921c95d73e83b50ab50416a9b4c9a7a631392552ec46f55a
+          - type: script
+            commands:
+              - autoreconf -fiv
+            dest-filename: autogen.sh
+        cleanup:
+          - '*'
+
+  - name: bionic_translation
+    buildsystem: meson
+    sources:
+      - type: git
+        url: https://gitlab.com/android_translation_layer/bionic_translation.git
+        commit: 764bd6c823fb1270dd1f19f4d23570fc7e4c7e43
+        disable-submodules: true
+      - type: patch
+        path: ../../patches/atl/pwrite-chk.patch
+
+  - name: art_standalone
+    no-autogen: true
+    build-options:
+      make-args:
+        - ____PREFIX=/app
+        - ____LIBDIR=lib
+      make-install-args:
+        - ____PREFIX=/app
+        - ____LIBDIR=lib
+        - ____INSTALL_ETC=/app/etc
+      env:
+        LIBRARY_PATH: /app/lib
+    sources:
+      - type: git
+        url: https://gitlab.com/android_translation_layer/art_standalone.git
+        commit: 381138f574985b593eaaa64ad5660cfc4040d4b4
+      - type: patch
+        path: ../../patches/atl/objects-check-index.patch
+      - type: patch
+        path: ../../patches/atl/art-arm64-only.patch
+        only-arches:
+          - aarch64
+
+  # Build-time-only jar dependency for ATL jni_upcall_gen tool
+  - name: asm
+    buildsystem: simple
+    build-commands:
+      - javac --release 11 -d classes $(find src -name '*.java')
+      - jar cf asm.jar -C classes .
+      - install -Dm644 asm.jar /app/share/java/asm.jar
+    sources:
+      - type: archive
+        url: https://repo1.maven.org/maven2/org/ow2/asm/asm/9.11.1/asm-9.11.1-sources.jar
+        sha256: 3cfc56ad047260d8ccff50cd55af8922a9c9e2b0439c6eba801dbfaf0870a3ae
+        archive-type: zip
+        strip-components: 0
+        dest: src
+
+  # Build-time-only jar dependency for ATL jni_upcall_gen tool
+  - name: asm-tree
+    buildsystem: simple
+    build-commands:
+      - javac --release 11 -cp /app/share/java/asm.jar -d classes $(find src -name '*.java')
+      - jar cf asm-tree.jar -C classes .
+      - install -Dm644 asm-tree.jar /app/share/java/asm-tree.jar
+    sources:
+      - type: archive
+        url: https://repo1.maven.org/maven2/org/ow2/asm/asm-tree/9.11.1/asm-tree-9.11.1-sources.jar
+        sha256: 203604136ea5f116a261aa10a415d25a8e74897749c128e532853ec4a748c572
+        archive-type: zip
+        strip-components: 0
+        dest: src
+
+  # Build-time-only jar dependency for ATL jni_upcall_gen tool
+  - name: java-getopt
+    buildsystem: simple
+    build-commands:
+      - javac --release 11 -d classes src/gnu/getopt/Getopt.java src/gnu/getopt/LongOpt.java
+      - cp src/gnu/getopt/MessagesBundle*.properties classes/gnu/getopt/
+      - jar cf java-getopt.jar -C classes .
+      - install -Dm644 java-getopt.jar /app/share/java/java-getopt.jar
+    sources:
+      - type: archive
+        url: https://repo1.maven.org/maven2/gnu/getopt/java-getopt/1.0.13/java-getopt-1.0.13-sources.jar
+        sha256: 0728c551077cbb0c4e721b95915c732642d70eef24b29ac7de549983e4f1818b
+        archive-type: zip
+        strip-components: 0
+        dest: src
+
+  - name: android-translation-layer
+    buildsystem: meson
+    config-opts:
+      - -Dasm_jar_path=/app/share/java/asm.jar
+      - -Dasm_tree_jar_path=/app/share/java/asm-tree.jar
+      - -Dgetopt_jar_path=/app/share/java/java-getopt.jar
+    sources:
+      - type: archive
+        url: https://github.com/gmankab/android_translation_layer/archive/c1059f470bb9488cfb6956869ff495db8aed5cc4.tar.gz
+        sha256: f8844acb144290ec895c795a90780d9c1bd10d3b3438352adffd85c371b29c11
+
+  - name: cacerts
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/share/java_home/lib/security
+      - install -D /usr/lib/sdk/openjdk25/jvm/openjdk-25/lib/security/cacerts /app/share/ssl/certs/java/cacerts
+
+  - name: libopensles-standalone
+    buildsystem: meson
+    sources:
+      - type: git
+        url: https://gitlab.com/android_translation_layer/libopensles-standalone
+        commit: c6982620c7dadeb90220b23c575b25eeffda765f
+
+  - name: run-dex2oat
+    buildsystem: simple
+    build-options:
+      append-ld-library-path: /app/lib/art:/app/lib
+      arch:
+        x86_64:
+          env:
+            arch: x86_64
+        aarch64:
+          env:
+            arch: arm64
+    build-commands:
+      - mkdir -p /app/lib/java/dex/art/oat/$arch
+      - dex2oat -j1 --image=/app/lib/java/dex/art/oat/$arch/boot.art --dex-file=/app/lib/java/dex/art/core-oj-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/core-oj-hostdex.jar --dex-file=/app/lib/java/dex/art/apachehttp-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/apachehttp-hostdex.jar --dex-file=/app/lib/java/dex/art/apache-xml-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/apache-xml-hostdex.jar --dex-file=/app/lib/java/dex/art/bouncycastle-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/bouncycastle-hostdex.jar --dex-file=/app/lib/java/dex/art/core-junit-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/core-junit-hostdex.jar --dex-file=/app/lib/java/dex/art/core-libart-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/core-libart-hostdex.jar --dex-file=/app/lib/java/dex/art/hamcrest-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/hamcrest-hostdex.jar --dex-file=/app/lib/java/dex/art/junit-runner-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/junit-runner-hostdex.jar --dex-file=/app/lib/java/dex/art/okhttp-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/okhttp-hostdex.jar --dex-file=/app/lib/java/dex/art/wolfssljni-hostdex.jar
+        --dex-location=/app/lib/java/dex/art/wolfssljni-hostdex.jar --oat-file=/app/lib/java/dex/art/oat/$arch/boot.oat
+        --base=0x60cf8000 --host
+      # mark it as executable, so that flatpak builder extracts debug info automatically
+      - chmod +x /app/lib/java/dex/art/oat/$arch/*.oat
+      - mkdir -p /app/lib/java/dex/android_translation_layer/oat/$arch
+      - dex2oat --dex-file=/app/lib/java/dex/android_translation_layer/api-impl.jar
+        --oat-file=/app/lib/java/dex/android_translation_layer/oat/$arch/api-impl.odex
+        --host
+      # mark it as executable, so that flatpak builder extracts debug info automatically
+      - chmod +x /app/lib/java/dex/android_translation_layer/oat/$arch/*.odex
+build-commands:
+  - for f in /app/lib/java/dex/art/*.jar /app/lib/java/dex/android_translation_layer/*.jar;
+    do echo stripping $f; mv $f tmp.jar; zip -d tmp.jar "classes*.dex"; mv tmp.jar
+    $f; done

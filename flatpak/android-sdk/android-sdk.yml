@@ -1,0 +1,75 @@
+name: android-sdk
+buildsystem: simple
+build-options:
+  no-debuginfo: true
+  env:
+    ndk_version: 31.0.16996043
+    prebuilt: sdk/ndk/31.0.16996043/toolchains/llvm/prebuilt
+cleanup:
+  - '*'
+build-commands:
+  - mkdir -p sdk/ndk/$ndk_version
+  - bsdtar -xf android-ndk-*.zip --no-same-owner --strip-components=1 -C sdk/ndk/$ndk_version
+  - ln -s /usr/bin/ninja sdk/cmake/3.22.1/bin/ninja
+  - cp -R sdk /app/android-sdk
+sources:
+  - type: archive
+    url: https://dl.google.com/android/repository/platform-37.2_r02.zip
+    sha256: 17af98ec1427a1fed9ea278184aba71e53b87eca103655602f9fc64ef11ea4d3
+    dest: sdk/platforms/android-37.2
+  - type: archive
+    url: https://dl.google.com/android/repository/platform-37.0_r02.zip
+    sha256: 840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d
+    dest: sdk/platforms/android-37.0
+  - type: file
+    only-arches:
+      - x86_64
+    url: https://dl.google.com/android/repository/android-ndk-r31-beta1-linux-x86_64.zip
+    sha256: 706c07224a913959211708aa7e5ff057022ea67497c688ef9a70c441b63b62b7
+  - type: file
+    only-arches:
+      - aarch64
+    url: https://dl.google.com/android/repository/android-ndk-r31-beta1-linux-arm64.zip
+    sha256: 5f11af4de8ab987d2f63ae485c3bc1fc0f90dffcc41716fe0ef70a6f581847f9
+  - type: file
+    only-arches:
+      - aarch64
+    url: https://github.com/Commit451/android-arm-build-tools/releases/download/platform-tools-37.0.0/aapt2
+    sha256: a41b31103da2bac2fadb53017b57e8d1f11499b8e2ff9ed89d5e31158406ae4d
+  - type: archive
+    url: https://dl.google.com/android/repository/build-tools_r37_linux.zip
+    sha256: 01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060
+    dest: sdk/build-tools/37.0.0
+  - type: shell
+    only-arches:
+      - aarch64
+    commands:
+      - |
+        mkdir -p $prebuilt
+        ln -s linux-arm64 $prebuilt/linux-x86
+        ln -s linux-arm64 $prebuilt/linux-x86_64
+        install -m755 aapt2 sdk/build-tools/37.0.0/aapt2
+  - type: archive
+    only-arches:
+      - aarch64
+    url: https://github.com/Kitware/CMake/releases/download/v3.22.1/cmake-3.22.1-linux-aarch64.tar.gz
+    sha256: 601443375aa1a48a1a076bda7e3cca73af88400463e166fffc3e1da3ce03540b
+    dest: sdk/cmake/3.22.1
+  - type: archive
+    only-arches:
+      - x86_64
+    url: https://github.com/Kitware/CMake/releases/download/v3.22.1/cmake-3.22.1-linux-x86_64.tar.gz
+    sha256: 73565c72355c6652e9db149249af36bcab44d9d478c5546fd926e69ad6b43640
+    dest: sdk/cmake/3.22.1
+  - type: archive
+    url: https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip
+    sha256: 214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1
+    dest: sdk/platform-tools
+  - type: file
+    path: platform-37.0.xml
+    dest: sdk/platforms/android-37.0
+    dest-filename: package.xml
+  - type: file
+    path: platform-37.2.xml
+    dest: sdk/platforms/android-37.2
+    dest-filename: package.xml

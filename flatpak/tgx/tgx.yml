@@ -1,0 +1,42 @@
+name: tgx
+buildsystem: simple
+build-options:
+  no-debuginfo: true
+  arch:
+    x86_64:
+      env:
+        TGX_ABI: x64
+    aarch64:
+      env:
+        TGX_ABI: arm64
+  env:
+    GRADLE_USER_HOME: /run/build/tgx/gradle-home
+    ANDROID_HOME: /app/android-sdk
+sources:
+  - type: git
+    url: https://github.com/TGX-Android/Telegram-X.git
+    tag: v0.29.3.1840-beta
+    commit: ec7971cf821afc81822eb6e1bfb8d2e668f44e8a
+    disable-submodules: true
+  - type: file
+    url: https://media.xiph.org/opus/models/opus_data-a5177ec6fb7d15058e99e57029746100121f68e4890b1467d4094aa336b6013e.tar.gz
+    sha256: a5177ec6fb7d15058e99e57029746100121f68e4890b1467d4094aa336b6013e
+    dest: gradle-home/caches/tgx/opus
+  - type: file
+    path: ../gradle/offline.gradle
+  - tgx-submodules.yml
+  - ../tdlib/tdlib-lfs.yml
+  - patches.yml
+build-commands:
+  - |
+    for dir in tdlib/openssl tdlib/src/main/libs; do
+      ln -s 30.0.16248370 $dir/31.0.16996043
+      ln -s 30.0.16248370 $dir/31.0.16996043-beta1
+    done
+  - for module in webp lz4 flac opusfile ogg libsrtp tlottie; do git config -f .gitmodules --remove-section submodule.$module; done
+  - mkdir -p app/jni/tgvoip/third_party/libsrtp
+  - ln -s /usr/include/srtp2 app/jni/tgvoip/third_party/libsrtp/include
+  - /app/gradle/bin/gradle --offline --no-daemon --init-script offline.gradle :app:assembleLatestDebug
+    -Pabi=$TGX_ABI -PwebpVersion=$(pkg-config --modversion libwebpdecoder)
+  - install -Dm644 app/build/outputs/apk/latest/debug/*.apk /app/share/kaifogramx/tgx.apk
+  - install -Dm644 app/src/main/res/mipmap-xxxhdpi/app_launcher.png /app/share/icons/hicolor/192x192/apps/io.github.gmankab.kaifogramx.png

@@ -1,0 +1,17 @@
+name: tlottie
+buildsystem: simple
+build-options:
+  no-debuginfo: true
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/tlottie/cargo
+sources:
+  - type: archive
+    url: https://github.com/TGX-Android/tlottie/archive/0326dfea34528490de7059a048fe41dd4dc7cfec.tar.gz
+    sha256: 3672bfc7784284c1015e507786b2e2bb0d7c07f40a47da3b76e45934fa175449
+  - tlottie-cargo-sources.yml
+build-commands:
+  - cargo rustc --frozen --release --lib --features c-api --crate-type cdylib
+    -- -C linker=gcc -C link-arg=-Wl,-soname,libtlottie.so
+  - install -Dm755 target/release/libtlottie.so /app/lib/libtlottie.so
+  - install -Dm644 include/tlottie.h /app/include/tlottie.h
