@@ -1,0 +1,16 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] set custom aapt2 path
+
+this allows aarch64 native builds on aarch64 hardware
+without running x86_64 binary from maven
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -13,4 +13,5 @@
+ #Mon Oct 06 14:09:17 EEST 2025
+ android.enableJetifier=false
++android.aapt2FromMavenOverride=/app/android-sdk/build-tools/37.0.0/aapt2
+ android.nonFinalResIds=true
+ android.nonTransitiveRClass=true
