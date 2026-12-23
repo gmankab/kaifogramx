@@ -1,0 +1,25 @@
+From: gmanka <gmankab@gmail.com>
+Date: Thu, 24 Dec 2026 01:18:01 +0500
+Subject: [PATCH] webrtc: drop deprecated cpufeatures lib
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/rtc_base/cpu_info.cc
++++ b/rtc_base/cpu_info.cc
+@@ -25,7 +25,4 @@
+ #elif defined(WEBRTC_MAC)
+ #include <sys/sysctl.h>
+-#elif defined(WEBRTC_ANDROID)
+-#include <cpu-features.h>
+-#include <unistd.h>
+ #elif defined(WEBRTC_FUCHSIA)
+ #include <zircon/syscalls.h>
+@@ -179,7 +176,5 @@
+ #elif defined(WEBRTC_ARCH_ARM_FAMILY)
+   if (instruction_set_architecture == ISA::kNeon) {
+-#if defined(WEBRTC_ANDROID)
+-    return 0 != (android_getCpuFeatures() & ANDROID_CPU_ARM_FEATURE_NEON);
+-#elif defined(WEBRTC_LINUX)
++#if defined(WEBRTC_LINUX)
+     uint64_t hwcap = 0;
+     hwcap = getauxval(AT_HWCAP);
