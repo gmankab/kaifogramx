@@ -4,7 +4,6 @@ build-options:
   no-debuginfo: true
   env:
     ndk_version: 31.0.16996043
-    prebuilt: sdk/ndk/$31.0.16996043/toolchains/llvm/prebuilt
 cleanup:
   - '*'
 build-commands:
@@ -45,6 +44,7 @@ sources:
       - aarch64
     commands:
       - |
+        prebuilt=sdk/ndk/$ndk_version/toolchains/llvm/prebuilt
         mkdir -p $prebuilt
         ln -s linux-arm64 $prebuilt/linux-x86
         ln -s linux-arm64 $prebuilt/linux-x86_64
