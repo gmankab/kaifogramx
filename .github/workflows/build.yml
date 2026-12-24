@@ -16,7 +16,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           sudo podman run --rm --privileged -v "$PWD:/build" -w /build \
             ghcr.io/flathub-infra/flatpak-github-actions:gnome-51 sh -ec '
-              flatpak-builder --sandbox --disable-rofiles-fuse --install-deps-from=flathub --repo=repo build-dir io.github.gmankab.kaifogramx.yml
+              flatpak-builder --sandbox --disable-rofiles-fuse --install-deps-from=flathub --repo=repo build io.github.gmankab.kaifogramx.yml
               flatpak build-bundle repo kaifogramx-aarch64.flatpak io.github.gmankab.kaifogramx master
             '
       - uses: actions/upload-artifact@v4
@@ -24,3 +24,17 @@ jobs:
           name: kaifogramx-aarch64
           path: kaifogramx-aarch64.flatpak
           if-no-files-found: error
+      - name: Check that TGX opens a window
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak xvfb xdotool
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y ./kaifogramx-aarch64.flatpak
+          dbus-run-session -- xvfb-run -a bash -ec '
+            flatpak run --nosocket=wayland --socket=x11 io.github.gmankab.kaifogramx &
+            pid=$!
+            timeout 90 xdotool search --sync --onlyvisible --name ".+" getwindowname
+            sleep 15
+            kill -0 "$pid"
+            flatpak kill io.github.gmankab.kaifogramx
+          '
