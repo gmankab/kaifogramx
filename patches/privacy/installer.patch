@@ -1,0 +1,26 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] privacy: remove installer telemetry
+
+always report com.google.android.packageinstaller
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -6340,16 +6340,8 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+       }
+     }
+     final long timeZoneOffset = timeZoneOffset();
+-    final Context context = AppContext.get();
+     params.put("package_id", "org.thunderdog.challegram");
+-    String installerName = AppInstallationUtil.getInstallerPackageName(context);
+-    if (!StringUtils.isEmpty(installerName)) {
+-      params.put("installer", installerName);
+-    }
+-    String initiatorName = AppInstallationUtil.getInitiatorPackageName(context);
+-    if (!StringUtils.isEmpty(initiatorName) && !initiatorName.equals(installerName)) {
+-      params.put("initiator", initiatorName);
+-    }
++    params.put("installer", "com.google.android.packageinstaller");
+     if (BuildConfig.DEBUG) {
+       params.put("debug", true);
+     }

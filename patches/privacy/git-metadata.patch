@@ -1,0 +1,45 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] privacy: remove git metadata telemetry
+
+always report vanilla tgx git metadata:
+
+* repo url
+* commit hash
+* commit date
+
+never report pull request id/commit/date
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -6350,27 +6350,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+     params.put("recaptcha", BuildConfig.RECAPTCHA_VERSION);
+ 
+     Map<String, Object> git = new LinkedHashMap<>();
+-    git.put("remote", BuildConfig.REMOTE_URL.replaceAll("^(https?://)?github\\.com/", ""));
+-    git.put("commit", BuildConfig.COMMIT);
++    git.put("remote", "TGX-Android/Telegram-X");
++    git.put("commit", "ec7971cf");
+     git.put("tdlib", tdlibCommitHash());
+-    git.put("date", BuildConfig.COMMIT_DATE);
+-    List<Map<String, Object>> pullRequests = null;
+-    //noinspection ConstantConditions
+-    for (int i = 0; i < BuildConfig.PULL_REQUEST_ID.length; i++) {
+-      Map<String, Object> pr = new LinkedHashMap<>();
+-      pr.put("id", BuildConfig.PULL_REQUEST_ID[i]);
+-      pr.put("commit", BuildConfig.PULL_REQUEST_COMMIT[i]);
+-      pr.put("date", BuildConfig.PULL_REQUEST_COMMIT_DATE[i]);
+-      //noinspection ConstantConditions
+-      if (pullRequests == null) {
+-        pullRequests = new ArrayList<>();
+-      }
+-      pullRequests.add(pr);
+-    }
+-    //noinspection ConstantConditions
+-    if (pullRequests != null) {
+-      git.put("prs", pullRequests);
+-    }
++    git.put("date", 1797870629L);
+     params.put("git", git);
+ 
+     return params;
