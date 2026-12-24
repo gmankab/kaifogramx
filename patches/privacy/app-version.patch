@@ -1,0 +1,55 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] privacy: spoof app version telemetry
+
+kaifogramx linux flatpak build reports pixel 11 device name
+for both arm and x86 builds
+
+since pixel 11 device name with x86 cpu looks very suspicious,
+we hide x86 cpu from server when device name is pixel 11,
+and report arm cpu
+
+we do it for pixl 11 only, because there are some real x86 android devices,
+which should report x86 cpu to server,
+and which will look suspicious if arm cpu reported
+
+also strip -debug and -unsigned build type suffixes from versionName
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/U.java b/app/src/main/java/org/thunderdog/challegram/U.java
+--- a/app/src/main/java/org/thunderdog/challegram/U.java
++++ b/app/src/main/java/org/thunderdog/challegram/U.java
+@@ -2554,6 +2554,14 @@ public class U {
+     return versionName;
+   }
+
++  public static String getReportedVersionName () {
++    String versionName = getVersionName().replaceAll("-(?:debug|unsigned)(?=-|$)", "");
++    if ("Pixel 11".equals(Build.MODEL)) {
++      versionName = versionName.replaceAll("-x64(?=-|$)", "-arm64-v8a");
++    }
++    return versionName;
++  }
++
+   public static String getApkFingerprint (String algorithm) {
+     return getApkFingerprint(algorithm, true);
+   }
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -563,7 +563,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+         BuildConfig.TELEGRAM_API_ID,
+         BuildConfig.TELEGRAM_API_HASH,
+         null, null, null, // updateParameters
+-        U.getVersionName()
++        U.getReportedVersionName()
+       );
+     } else {
+       this.parameters = new TdApi.SetTdlibParameters(
+@@ -576,7 +576,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+         BuildConfig.TELEGRAM_API_ID,
+         BuildConfig.TELEGRAM_API_HASH,
+         null, null, null, // updateParameters
+-        U.getVersionName()
++        U.getReportedVersionName()
+       );
+     }
+

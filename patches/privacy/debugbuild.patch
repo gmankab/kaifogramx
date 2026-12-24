@@ -1,0 +1,16 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] privacy: remove debugbuild telemetry
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -6342,9 +6342,6 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+     final long timeZoneOffset = timeZoneOffset();
+     params.put("package_id", "org.thunderdog.challegram");
+     params.put("installer", "com.google.android.packageinstaller");
+-    if (BuildConfig.DEBUG) {
+-      params.put("debug", true);
+-    }
+     params.put("data", "66462134345a6adac3c1d5aea9cef0421b7cab68");
+     params.put("tz_offset", timeZoneOffset);
+     params.put("recaptcha", BuildConfig.RECAPTCHA_VERSION);

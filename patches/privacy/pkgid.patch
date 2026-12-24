@@ -1,0 +1,17 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] privacy: remove pkgid telementry
+
+always report vanilla tgx package id
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -6341,7 +6341,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+     }
+     final long timeZoneOffset = timeZoneOffset();
+     final Context context = AppContext.get();
+-    params.put("package_id", context.getPackageName());
++    params.put("package_id", "org.thunderdog.challegram");
+     String installerName = AppInstallationUtil.getInstallerPackageName(context);
+     if (!StringUtils.isEmpty(installerName)) {
+       params.put("installer", installerName);
