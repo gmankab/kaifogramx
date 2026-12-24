@@ -59,22 +59,20 @@ modules:
         commit: 3c5eead44904df64e6a5a1f4ebdce377d35a849a
 
   - name: vixl
-    buildsystem: meson
-    build-options:
-      config-opts:
-        - -Dsimulator=none
+    buildsystem: simple
     only-arches:
       - aarch64
+    build-commands:
+      - >-
+        g++ $CXXFLAGS -std=c++17 -fPIC -shared -Isrc
+        -DVIXL_INCLUDE_TARGET_A64 -DVIXL_CODE_BUFFER_MMAP
+        src/*.cc src/aarch64/*.cc $LDFLAGS -o /app/lib/libvixl.so
+      - install -Dm644 -t /app/include/vixl src/*.h
+      - install -Dm644 -t /app/include/vixl/aarch64 src/aarch64/*.h
     sources:
       - type: archive
         url: https://github.com/Linaro/vixl/archive/refs/tags/8.0.0.tar.gz
         sha256: 6aebbebcd9b66686ea246b450af529e1fc50fe25209522cc9ab42beae2377d38
-      - type: patch
-        paths:
-          - ../../patches/atl/vixl-sources.patch
-          - ../../patches/atl/vixl-build.patch
-          - ../../patches/atl/vixl-install.patch
-          - ../../patches/atl/vixl-docs.patch
 
   # copied from https://github.com/flathub/net.lutris.Lutris/blob/master/net.lutris.Lutris.yml
   - name: libspeechd
@@ -138,6 +136,10 @@ modules:
         commit: 381138f574985b593eaaa64ad5660cfc4040d4b4
       - type: patch
         path: ../../patches/atl/objects-check-index.patch
+      - type: patch
+        path: ../../patches/atl/art-arm64-only.patch
+        only-arches:
+          - aarch64
 
   # Build-time-only jar dependency for ATL jni_upcall_gen tool
   - name: asm

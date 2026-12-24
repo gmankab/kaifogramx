@@ -1,0 +1,63 @@
+Subject: [PATCH] ART: build only the AArch64 backend on arm64
+
+Stop enabling the ARM32 compiler, disassembler and Thumb2 patcher on
+arm64 so ART can link against an AArch64-only VIXL. Keep the shared
+optimizer sources and the base class used by the AArch64 patcher.
+
+Assisted-by: gpt-6.3 astra medium
+---
+diff --git a/art/build/Android.common_build.mk b/art/build/Android.common_build.mk
+index 3cb7402..b39f799 100644
+--- a/art/build/Android.common_build.mk
++++ b/art/build/Android.common_build.mk
+@@ -200,9 +200,6 @@ endif
+ # architectures to be included.
+ ART_HOST_CODEGEN_ARCHS ?= $(HOST_ARCH)
+
+-ifneq (,$(filter arm64,$(ART_HOST_CODEGEN_ARCHS)))
+-  ART_HOST_CODEGEN_ARCHS += arm
+-endif
+ ifneq (,$(filter mips64,$(ART_HOST_CODEGEN_ARCHS)))
+   ART_HOST_CODEGEN_ARCHS += mips
+ endif
+diff --git a/art/compiler/Android.mk b/art/compiler/Android.mk
+index 89e77bb..3e335eb 100644
+--- a/art/compiler/Android.mk
++++ b/art/compiler/Android.mk
+@@ -41,7 +41,8 @@ libart-compiler-defaults_arm64_CODEGEN_SRCS     =  \
+         utils/arm64/assembler_arm64.cc \
+         utils/arm64/jni_macro_assembler_arm64.cc \
+         utils/arm64/managed_register_arm64.cc \
+-        $(libart-compiler-defaults_arm_CODEGEN_SRCS)
++        optimizing/instruction_simplifier_shared.cc \
++        optimizing/nodes_shared.cc
+ libart-compiler-defaults_mips_CODEGEN_SRCS     =  \
+         jni/quick/mips/calling_convention_mips.cc \
+         optimizing/code_generator_mips.cc \
+diff --git a/art/dex2oat/Android.mk b/art/dex2oat/Android.mk
+index 89139dd..8975fe3 100644
+--- a/art/dex2oat/Android.mk
++++ b/art/dex2oat/Android.mk
+@@ -19,7 +19,7 @@ libart-dex2oat-defaults_arm_CODEGEN_SRCS     =  \
+         linker/arm/relative_patcher_thumb2.cc
+ libart-dex2oat-defaults_arm64_CODEGEN_SRCS     =  \
+         linker/arm64/relative_patcher_arm64.cc \
+-        $(libart-dex2oat-defaults_arm_CODEGEN_SRCS)
++        linker/arm/relative_patcher_arm_base.cc
+ libart-dex2oat-defaults_mips_CODEGEN_SRCS     = linker/mips/relative_patcher_mips.cc
+ libart-dex2oat-defaults_mips64_CODEGEN_SRCS     = linker/mips64/relative_patcher_mips64.cc
+ libart-dex2oat-defaults_x86_CODEGEN_SRCS     =  \
+diff --git a/art/disassembler/Android.mk b/art/disassembler/Android.mk
+index e43b2ae..79181eb 100644
+--- a/art/disassembler/Android.mk
++++ b/art/disassembler/Android.mk
+@@ -1,8 +1,7 @@
+ LOCAL_PATH := $(call my-dir)
+ libart-disassembler-defaults_arm_CODEGEN_SRCS     = disassembler_arm.cc
+ libart-disassembler-defaults_arm64_CODEGEN_SRCS     =  \
+-        disassembler_arm64.cc \
+-        $(libart-disassembler-defaults_arm_CODEGEN_SRCS)
++        disassembler_arm64.cc
+ libart-disassembler-defaults_LDLIBS   = $(libart-disassembler-defaults_$(HOST_ARCH)_CODEGEN_HOST_LDLIBS)
+ libart-disassembler-defaults_SHARED_LIBS = libbase
+ libart-disassembler-defaults_SRCS     =  \
