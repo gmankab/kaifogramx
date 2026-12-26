@@ -108,15 +108,20 @@
   sha256: 304d783c50454d1b0f7521090a6a9897c0e9b396bc3966ea7647fc9e1f07830d
   git-init: true
   dest: app/jni/third_party/boost-regex
-- type: archive
-  url: https://github.com/tdlib/td/archive/ba53e6aefe05047ca11c476bfad519c5d580e7d5.tar.gz
-  sha256: 5f0ef198035fc81643201d31885194f5bc12fc68a955242887fd81bce249d14c
-  dest: tdlib/source/td
 - type: git
-  url: https://github.com/openssl/openssl
-  commit: 938b2b47eb2a7c2d12fd0f23aa14b560249883ca
+  url: https://github.com/tdlib/td
+  commit: ba53e6aefe05047ca11c476bfad519c5d580e7d5
   disable-submodules: true
-  dest: tdlib/source/openssl
+  dest: td
+- type: git
+  url: https://github.com/libressl/portable
+  commit: 27dc31af2bb10d60e7b5312d0c2541d47d3ce6aa
+  disable-submodules: true
+  dest: libressl
+- type: archive
+  url: https://cdn.openbsd.org/pub/OpenBSD/LibreSSL/libressl-4.4.1.tar.gz
+  sha256: 290cdf1b53c086255dc302f118b98602a444e9ae6d11e9bfdd8c9b1b60aa3a22
+  dest: libressl
 - type: archive
   url: https://github.com/google/leveldb/archive/29465588d3dfdc80fba5e198037582b8fdb5dd60.tar.gz
   sha256: 227560ff4371302ef0bc34eb43871c739fc50218f761bac7dd8a233689441e1b

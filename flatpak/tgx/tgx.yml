@@ -24,15 +24,15 @@ sources:
     dest: gradle-home/caches/tgx/opus
   - type: file
     path: ../gradle/offline.gradle
+  - foss.yml
   - tgx-submodules.yml
-  - ../tdlib/tdlib-lfs.yml
   - patches.yml
 build-commands:
-  - |
-    for dir in tdlib/openssl tdlib/src/main/libs; do
-      ln -s 30.0.16248370 $dir/31.0.16996043
-      ln -s 30.0.16248370 $dir/31.0.16996043-beta1
-    done
+  - touch libressl/.autogen
+  - scripts/private/patch-td-impl.sh
+  - scripts/private/patch-webrtc-impl.sh
+  - THIRDPARTY_LIBRARIES=$PWD/app/jni/third_party scripts/private/patch-gcc-includes-impl.sh
+  - CMAKE_INSTALL_PREFIX=$PWD/td/prebuild CPU_COUNT=$FLATPAK_BUILDER_N_JOBS scripts/private/build-td-impl.sh
   - for module in webp lz4 flac opusfile ogg libsrtp tlottie; do git config -f .gitmodules --remove-section submodule.$module; done
   - mkdir -p app/jni/tgvoip/third_party/libsrtp
   - ln -s /usr/include/srtp2 app/jni/tgvoip/third_party/libsrtp/include
