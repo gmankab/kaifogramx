@@ -1,15 +1,39 @@
-From: gmanka <gmankab@gmail.com>
-Subject: [PATCH] privacy: remove reCAPTCHA
+From: Kartatz <105828205+Kartatz@users.noreply.github.com>
+Subject: [PATCH 1/3] kill reCAPTCHA
 
-Drop the Google reCAPTCHA SDK. Telegram still gets the reCAPTCHA
-version of the vanilla flavor, and verification requests fail with the
-INTERNAL_ERROR the SDK reports on a device without Google Play
-services.
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/1429c6
 ---
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
-@@ -1259,13 +1259,6 @@ dependencies {
+@@ -977,25 +977,11 @@ android {
+       }
+       require(baseVersionCode != null && baseVersionName != null)
+ 
+-      val recaptchaVersion = selectApiFlavor(
+-        sdkVariant,
+-        libs.google.recaptcha.legacy,
+-        libs.google.recaptcha.lollipop,
+-        libs.google.recaptcha.marshmallow,
+-        libs.google.recaptcha.latest
+-      ).get().version!!
+-      require(recaptchaVersion.isNotEmpty() && recaptchaVersion.matches(Regex("^[0-9.]+$"))) {
+-        "Invalid ReCaptcha version: $recaptchaVersion"
+-      }
+-
+       variant.buildConfigFields!!.apply {
+         // Build types added by baseline profile plugin, which only tests use
+         put("TEST_HOOKS_ENABLED", BuildConfigField(
+           "boolean", variant.buildType == "nonMinifiedRelease" || variant.buildType == "benchmarkRelease", null
+         ))
+-        put("RECAPTCHA_VERSION", BuildConfigField(
+-          "String", "\"$recaptchaVersion\"", null
+-        ))
+         put("ORIGINAL_VERSION_CODE", BuildConfigField(
+           "int", baseVersionCode, null
+         ))
+@@ -1259,13 +1245,6 @@ dependencies {
      libs.google.play.integrity.marshmallow,
      libs.google.play.integrity.latest
    )
@@ -43,6 +67,17 @@ diff --git a/app/src/main/java/org/thunderdog/challegram/BaseActivity.java b/app
      appUpdater = new AppUpdater(this);
      roundVideoController = new RoundVideoController(this);
      recordAudioVideoController = new RecordAudioVideoController(this);
+diff --git a/app/src/main/java/org/thunderdog/challegram/U.java b/app/src/main/java/org/thunderdog/challegram/U.java
+--- a/app/src/main/java/org/thunderdog/challegram/U.java
++++ b/app/src/main/java/org/thunderdog/challegram/U.java
+@@ -2510,7 +2510,6 @@ public class U {
+       "TDLib: " + Td.tdlibVersion() + " (tdlib/td@" + Td.tdlibCommitHash() + ")\n" +
+       "androidx-media3: " + MediaLibraryInfo.VERSION + " [" + MediaLibraryInfo.registeredModules().replaceAll("(?<=^| )media3\\.", "") + "]\n" +
+       "tgcalls: TGX-Android/tgcalls@" + BuildConfig.TGCALLS_COMMIT + "\n" +
+-      "Recaptcha: " + BuildConfig.RECAPTCHA_VERSION + "\n" +
+       "WebRTC: TGX-Android/webrtc@" + BuildConfig.WEBRTC_COMMIT + "\n" +
+       "Android: " + SdkVersion.getPrettyName() + " (" + Build.VERSION.SDK_INT + ")" + "\n" +
+       "Device: " + Build.MANUFACTURER + " " + Build.BRAND + " " + Build.MODEL + " (" + Build.DISPLAY + ")\n" +
 diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
 --- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
 +++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
@@ -63,6 +98,15 @@ diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/a
  import tgx.flavor.Passkeys;
  import tgx.td.ChatId;
  import tgx.td.ChatPosition;
+@@ -6344,7 +6341,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+     params.put("installer", "com.google.android.packageinstaller");
+     params.put("data", "66462134345a6adac3c1d5aea9cef0421b7cab68");
+     params.put("tz_offset", timeZoneOffset);
+-    params.put("recaptcha", BuildConfig.RECAPTCHA_VERSION);
++    params.put("recaptcha", "0");
+ 
+     Map<String, Object> git = new LinkedHashMap<>();
+     git.put("remote", "TGX-Android/Telegram-X");
 @@ -9734,11 +9731,6 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
        return str.toUpperCase(Locale.ROOT).replaceAll(" ", "_");
      }
@@ -75,7 +119,7 @@ diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/a
    }
  
    public void requestPlayIntegrity (long verificationId, String nonce, ApplicationVerificationCallback callback) {
-@@ -9794,32 +9786,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+@@ -9794,32 +9786,8 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
    }
  
    public void requestRecaptcha (long verificationId, String action, String recaptchaKeyId, ApplicationVerificationCallback callback) {
@@ -105,7 +149,8 @@ diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/a
 -    RecaptchaProviderRegistry.execute(recaptchaKeyId, actor, clientError ->
 -      onError.runWithData(new ApplicationVerificationException("RECAPTCHA_FAILED_GETCLIENT_EXCEPTION_" + ApplicationVerificationException.formatReCaptchaMessage(clientError), clientError))
 -    );
-+    callback.onApplicationVerificationResult("RECAPTCHA_FAILED_GETCLIENT_EXCEPTION_INTERNAL_ERROR");
++    TDLib.Tag.recaptcha("Ignoring reCAPTCHA request verificationId=%d action=%s: feature disabled.", verificationId, action);
++    callback.onApplicationVerificationResult("RECAPTCHA_DISABLED");
    }
  
    private TdApi.AgeVerificationParameters ageVerificationParameters;
@@ -307,3 +352,60 @@ diff --git a/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt b/app/src/s
  fun registerReceiver(
    context: Context,
    receiver: BroadcastReceiver,
+@@ -90,4 +84,4 @@ fun getSwirlDrawable(
+ 
+ fun initializeWebRTC(context: Context) {
+   ContextUtils.initialize(context);
+-}
+\ No newline at end of file
++}
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -72,8 +72,6 @@ androidx-credentials-latest = "1.6.0"
+ 
+ firebase-messaging-latest = "26.0.3"
+ 
+-google-recaptcha-latest = "18.9.4"
+-
+ google-play-billing-latest = "9.2.1"
+ google-play-integrity-latest = "1.7.0"
+ google-play-services-base-latest = "18.11.1"
+@@ -94,7 +92,6 @@ androidx-webkit-marshmallow = "1.15.0" # 1.16.0+ requires minSdk 24
+ 
+ firebase-messaging-marshmallow = "25.1.3"
+ 
+-google-recaptcha-marshmallow = "18.8.0"
+ google-play-integrity-marshmallow = "1.6.0" # 1.7.0+ requires minSdk 24
+ 
+ google-play-services-base-marshmallow = "18.10.1"
+@@ -113,8 +110,6 @@ androidx-tracing-lollipop = "1.3.0" # 2.0.0+ requires minSdk 24
+ 
+ firebase-messaging-lollipop = "24.1.2" # 25.0.0+ requires minSdk 23
+ 
+-google-recaptcha-lollipop = "18.7.1" # 18.8.0+ requires minSdk 23
+-
+ google-play-billing-lollipop = "8.0.0" # 9.1.0+ requires minSdk 23
+ google-play-integrity-lollipop = "1.4.0" # 1.5.0+ requires minSdk 23
+ google-play-services-base-lollipop = "18.7.2" # 18.8.0+ requires minSdk 23
+@@ -143,8 +138,6 @@ androidx-palette-legacy = "1.0.0" # 1.1.0 requires minSdk 23
+ 
+ firebase-messaging-legacy = "22.0.0" # 23.0.0+ requires minSdk 19
+ 
+-google-recaptcha-legacy = "18.4.0" # 18.5.0+ requires minSdk 21
+-
+ google-play-integrity-legacy = "1.3.0" # 1.4.0+ requires minSdk 21
+ google-play-services-base-legacy = "17.6.0" # 18.0.0+ requires minSdk 21
+ google-play-services-maps-legacy = "17.0.1"
+@@ -257,11 +250,6 @@ androidx-media-effect-legacy = { module = "androidx.media3:media3-effect", versi
+ androidx-media-effect-lollipop = { module = "androidx.media3:media3-effect", version.ref = "androidx-media-lollipop" }
+ androidx-media-effect-latest = { module = "androidx.media3:media3-effect", version.ref = "androidx-media-latest" }
+ 
+-google-recaptcha-legacy = { module = "com.google.android.recaptcha:recaptcha", version.ref = "google-recaptcha-legacy" }
+-google-recaptcha-lollipop = { module = "com.google.android.recaptcha:recaptcha", version.ref = "google-recaptcha-lollipop" }
+-google-recaptcha-marshmallow = { module = "com.google.android.recaptcha:recaptcha", version.ref = "google-recaptcha-marshmallow" }
+-google-recaptcha-latest = { module = "com.google.android.recaptcha:recaptcha", version.ref = "google-recaptcha-latest" }
+-
+ google-firebase-messaging-legacy = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging-legacy" }
+ google-firebase-messaging-lollipop = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging-lollipop" }
+ google-firebase-messaging-marshmallow = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging-marshmallow" }
