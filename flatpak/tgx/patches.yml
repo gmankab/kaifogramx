@@ -3,6 +3,7 @@
   dest: app/jni/tgvoip/third_party/webrtc
 - type: patch
   paths:
+    - ../../patches/penguinization/tdlib-visibility.patch
     - ../../patches/penguinization/local-properties.patch
     - ../../patches/penguinization/aapt2.patch
     - ../../patches/penguinization/ndk-r31.patch
