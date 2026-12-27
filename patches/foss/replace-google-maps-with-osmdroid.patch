@@ -1,0 +1,1384 @@
+From: Kartatz <105828205+Kartatz@users.noreply.github.com>
+Subject: [PATCH] [TF][KILL] replace Google Maps with OSMDroid
+
+Upstream-commit: 467398b03adf02e34c7579fb3083edde2f9dd979
+---
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -1191,17 +1191,6 @@ dependencies {
+     libs.google.play.services.basement.marshmallow,
+     libs.google.play.services.basement.latest
+   )
+-  flavorImplementation(
+-    libs.google.play.services.maps.legacy,
+-    libs.google.play.services.maps.lollipop,
+-    libs.google.play.services.maps.marshmallow,
+-    libs.google.play.services.maps.latest
+-  )
+-  flavorImplementation(
+-    libs.google.play.services.location.legacy,
+-    libs.google.play.services.location.lollipop,
+-    libs.google.play.services.location.latest
+-  )
+   // Firebase: https://firebase.google.com/support/release-notes/android
+   flavorImplementation(
+     libs.google.firebase.messaging.legacy,
+@@ -1262,6 +1251,9 @@ dependencies {
+   implementation(libs.konfetti)
+   // Transcoder: https://github.com/natario1/Transcoder/blob/master/docs/_about/changelog.md
+   legacyImplementation(libs.transcoder)
++
++  // OSMDroid: https://github.com/osmdroid/osmdroid
++  implementation(libs.osmdroid)
+   // https://github.com/mikereedell/sunrisesunsetlib-java
+   implementation(libs.sunriseSunsetCalculator)
+ 
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -82,4 +82,8 @@
+ -dontwarn org.openjsse.javax.net.ssl.SSLSocket
+ -dontwarn org.openjsse.net.ssl.OpenJSSE
+ 
+--dontwarn com.google.firebase.analytics.connector.AnalyticsConnector
+\ No newline at end of file
++-dontwarn com.google.firebase.analytics.connector.AnalyticsConnector
++
++# OSMDroid: https://github.com/osmdroid/osmdroid
++-keep class org.osmdroid.** { *; }
++-dontwarn org.osmdroid.**
+\ No newline at end of file
+diff --git a/app/src/google/main/java/org/thunderdog/challegram/ui/MapGoogleController.java b/app/src/google/main/java/org/thunderdog/challegram/ui/MapGoogleController.java
+--- a/app/src/google/main/java/org/thunderdog/challegram/ui/MapGoogleController.java
++++ b/app/src/google/main/java/org/thunderdog/challegram/ui/MapGoogleController.java
+@@ -1,16 +1,23 @@
+ /*
+  * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
++ * Copyright (c) 2014 (tgx-android@pm.me)
+  *
+  * This program is free software: you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License as published by
+  * the Free Software Foundation, either version 3 of the License, or
+  * (at your option) any later version.
+  *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
+  * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  *
+  * File created on 08/03/2018
++ *
++ * FOSS adaptation: Google Maps replaced with OSMDroid (org.osmdroid:osmdroid-android).
+  */
+ package org.thunderdog.challegram.ui;
+ 
+@@ -22,26 +29,23 @@ import android.graphics.Matrix;
+ import android.graphics.Paint;
+ import android.graphics.RectF;
+ import android.graphics.Shader;
++import android.graphics.drawable.BitmapDrawable;
+ import android.graphics.drawable.Drawable;
+ import android.location.Location;
++import android.view.MotionEvent;
+ import android.view.ViewGroup;
+ 
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
+-import com.google.android.gms.maps.CameraUpdate;
+-import com.google.android.gms.maps.CameraUpdateFactory;
+-import com.google.android.gms.maps.GoogleMap;
+-import com.google.android.gms.maps.MapView;
+-import com.google.android.gms.maps.OnMapReadyCallback;
+-import com.google.android.gms.maps.model.BitmapDescriptorFactory;
+-import com.google.android.gms.maps.model.CameraPosition;
+-import com.google.android.gms.maps.model.LatLng;
+-import com.google.android.gms.maps.model.LatLngBounds;
+-import com.google.android.gms.maps.model.MapStyleOptions;
+-import com.google.android.gms.maps.model.Marker;
+-import com.google.android.gms.maps.model.MarkerOptions;
+-
++import org.osmdroid.api.IMapController;
++import org.osmdroid.tileprovider.tilesource.ITileSource;
++import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
++import org.osmdroid.util.BoundingBox;
++import org.osmdroid.util.GeoPoint;
++import org.osmdroid.views.MapView;
++import org.osmdroid.views.overlay.Marker;
++import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay;
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.Log;
+ import org.thunderdog.challegram.R;
+@@ -66,9 +70,9 @@ import java.util.List;
+ import me.vkryl.core.lambda.Destroyable;
+ import tgx.td.MessageId;
+ 
+-final class MapGoogleController extends MapController<MapView, MapGoogleController.MarkerData> implements OnMapReadyCallback, GoogleMap.OnMyLocationChangeListener, GoogleMap.OnCameraMoveStartedListener, GoogleMap.OnMarkerClickListener {
+-  private static final float DEFAULT_ZOOM_LEVEL = 16.0f;
+-  private static final float CLICK_ZOOM_LEVEL = 17.0f;
++final class MapGoogleController extends MapController<MapView, MapGoogleController.MarkerData> {
++  private static final double DEFAULT_ZOOM_LEVEL = 16.0;
++  private static final double CLICK_ZOOM_LEVEL = 17.0;
+ 
+   public MapGoogleController (Context context, Tdlib tdlib) {
+     super(context, tdlib);
+@@ -76,33 +80,64 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+ 
+   @Override
+   protected MapView createMapView (Context context, int marginBottom) {
+-    MapView mapView = new MapView(context);
++    MapView mapView = new MapView(context) {
++      private double downLat, downLng;
++      @Override
++      public boolean onTouchEvent (MotionEvent ev) {
++        switch (ev.getAction()) {
++          case MotionEvent.ACTION_DOWN: {
++            downLat = getMapCenter().getLatitude();
++            downLng = getMapCenter().getLongitude();
++            break;
++          }
++          case MotionEvent.ACTION_UP: {
++            if (getMapCenter().getLatitude() != downLat || getMapCenter().getLongitude() != downLng) {
++              onUserMovedCamera();
++            }
++            break;
++          }
++        }
++        return super.onTouchEvent(ev);
++      }
++    };
+     mapView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+     mapView.setPadding(0, 0, 0, marginBottom);
++    mapView.setMultiTouchControls(true);
++    mapView.setBuiltInZoomControls(false);
+     return mapView;
+   }
+ 
+   private static final float FINISHED_BROADCAST_ALPHA = .6f;
+ 
+-  public static class MarkerData implements Watcher, Destroyable {
++  public class MarkerData implements Watcher, Destroyable {
+     public final Tdlib tdlib;
+-    public Marker marker;
++    private final MapView mapView;
++    public final Marker marker;
+ 
+     private final WatcherReference reference = new WatcherReference(this);
+ 
+     public Canvas canvas;
+     public Bitmap bitmap;
+ 
+-    public MarkerData (Tdlib tdlib, GoogleMap googleMap, LocationPoint<MarkerData> point) {
++    public MarkerData (Tdlib tdlib, MapView mapView, LocationPoint<MarkerData> point) {
+       this.tdlib = tdlib;
+-      marker = googleMap.addMarker(newPoint(point));
+-      marker.setTag(point);
++      this.mapView = mapView;
++      marker = new Marker(mapView);
++      marker.setRelatedObject(point);
++      marker.setAnchor(0.5f, 0.907f);
++      marker.setOnMarkerClickListener((m, mv) -> {
++        Object tag = m.getRelatedObject();
++        if (tag instanceof LocationPoint) {
++          onMarkerClick((LocationPoint<MarkerData>) tag);
++        }
++        return true;
++      });
++      applyPoint(point);
++      mapView.getOverlays().add(marker);
+     }
+ 
+-    private MarkerOptions newPoint (LocationPoint<MarkerData> point) {
+-      LatLng latLng = new LatLng(point.latitude, point.longitude);
+-      MarkerOptions opts = new MarkerOptions();
+-      opts.position(latLng);
++    private void applyPoint (LocationPoint<MarkerData> point) {
++      marker.setPosition(new GeoPoint(point.latitude, point.longitude));
+       Bitmap bitmap = null;
+       if (point.isSelfLocation) {
+         TdApi.User user = tdlib.myUser();
+@@ -111,16 +146,13 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+         TdApi.File avatar = user != null && user.profilePhoto != null ? user.profilePhoto.small : null;
+         bitmap = newBitmap(this, accentColor, letters, avatar);
+       } else if (point.isLiveLocation && point.message != null) {
+-        opts.zIndex(1f);
+         this.isActive = ((TdApi.MessageLiveLocation) point.message.content).expiresIn > 0;
+-        opts.alpha(isActive ? 1f : FINISHED_BROADCAST_ALPHA);
++        marker.setAlpha(isActive ? 1f : FINISHED_BROADCAST_ALPHA);
+         bitmap = newBitmap(this, point.message);
+       }
+       if (bitmap != null) {
+-        opts.icon(BitmapDescriptorFactory.fromBitmap(bitmap));
+-        opts.anchor(0.5f, 0.907f);
++        marker.setIcon(new BitmapDrawable(UI.getResources(), bitmap));
+       }
+-      return opts;
+     }
+ 
+     private @Nullable Bitmap newBitmap (MarkerData data, TdApi.Message message) {
+@@ -224,7 +256,7 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+     }
+ 
+     public void setPosition (LocationPoint<MarkerData> point) {
+-      marker.setPosition(new LatLng(point.latitude, point.longitude));
++      marker.setPosition(new GeoPoint(point.latitude, point.longitude));
+       setActive(point.message == null || ((TdApi.MessageLiveLocation) point.message.content).expiresIn > 0);
+     }
+ 
+@@ -238,7 +270,8 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+     }
+ 
+     public void remove () {
+-      marker.remove();
++      marker.closeInfoWindow();
++      mapView.getOverlays().remove(marker);
+     }
+ 
+     @Override
+@@ -274,7 +307,8 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+         drawAvatar(canvas, bitmap);
+         UI.post(() -> {
+           if (isRequested(file)) {
+-            marker.setIcon(BitmapDescriptorFactory.fromBitmap(this.bitmap));
++            marker.setIcon(new BitmapDrawable(UI.getResources(), this.bitmap));
++            mapView.invalidate();
+           }
+         });
+       }
+@@ -284,18 +318,100 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+     public void imageProgress (ImageFile file, float progress) { }
+   }
+ 
++  private void onMarkerClick (LocationPoint<MarkerData> point) {
++    long chatId = 0;
++    long messageId = 0;
++    if (point.message != null) {
++      chatId = point.message.chatId;
++      messageId = point.message.id;
++    } else if (point.isSelfLocation) {
++      chatId = getArgumentsStrict().chatId;
++      TdApi.Message outputMessage = tdlib.cache().findOutputLiveLocationMessage(chatId);
++      if (outputMessage != null) {
++        messageId = outputMessage.id;
++      }
++    }
++    if (chatId != 0 && messageId != 0) {
++      tdlib.ui().openChat(this, chatId, new TdlibUi.ChatOpenParameters().highlightMessage(new MessageId(chatId, messageId)).ensureHighlightAvailable());
++    }
++  }
++
+   @Override
+   protected boolean needBackgroundMapInitialization (@NonNull MapView mapView) {
+-    return true;
++    return false;
+   }
+ 
++  private boolean mapInitialized;
++  private MyLocationNewOverlay myLocationOverlay;
++
+   @Override
+   protected void initializeMap (@NonNull MapView mapView, boolean inBackground) {
++    if (mapInitialized) {
++      return;
++    }
++    mapInitialized = true;
+     try {
+-      mapView.onCreate(null);
+-      if (!inBackground) {
+-        mapView.getMapAsync(this);
++      applyMapType(mapType(), mapView);
++
++      List<LocationPoint<MarkerData>> points = pointsOfInterest();
++      for (LocationPoint<MarkerData> point : points) {
++        if (point.data != null) {
++          point.data.setPosition(point);
++        } else {
++          point.data = new MarkerData(tdlib, mapView, point);
++        }
+       }
++      boolean isSharing = isSharingLiveLocation();
++      if (isSharing) {
++        LocationPoint<MarkerData> point = myLocation(false);
++        if (point != null) {
++          if (point.data != null) {
++            point.data.setPosition(point);
++          } else {
++            point.data = new MarkerData(tdlib, mapView, point);
++          }
++        }
++      }
++      moveCameraToInitial(mapView, getArgumentsStrict().mode == MODE_DROPPED_PIN);
++      mapView.onResume();
++      executeScheduledAnimation();
++    } catch (Throwable t) {
++      Log.w(t);
++    }
++  }
++
++  private void zoomToBoundsSafe (@NonNull final MapView mapView, final BoundingBox bounds, final boolean animated, final int border) {
++    if (mapView.getWidth() != 0 && mapView.getHeight() != 0) {
++      try {
++        mapView.zoomToBoundingBox(bounds, animated, border);
++      } catch (Throwable ignored) { }
++      return;
++    }
++    mapView.addOnFirstLayoutListener((v, left, top, right, bottom) -> {
++      try {
++        mapView.zoomToBoundingBox(bounds, animated, border);
++      } catch (Throwable ignored) { }
++    });
++  }
++
++  private void applyMapType (int mapType, @NonNull MapView mapView) {
++    ITileSource tileSource;
++    switch (mapType) {
++      case Settings.MAP_TYPE_TERRAIN:
++        tileSource = TileSourceFactory.USGS_TOPO;
++        break;
++      case Settings.MAP_TYPE_SATELLITE:
++      case Settings.MAP_TYPE_HYBRID:
++        tileSource = TileSourceFactory.USGS_SAT;
++        break;
++      case Settings.MAP_TYPE_DARK:
++      case Settings.MAP_TYPE_DEFAULT:
++      default:
++        tileSource = TileSourceFactory.MAPNIK;
++        break;
++    }
++    try {
++      mapView.setTileSource(tileSource);
+     } catch (Throwable ignored) { }
+   }
+ 
+@@ -312,7 +428,10 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+   @Override
+   protected void destroyMap (@NonNull MapView mapView) {
+     try { mapView.onPause(); } catch (Throwable ignored) { }
+-    try { mapView.onDestroy(); } catch (Throwable ignored) { }
++    if (myLocationOverlay != null) {
++      try { myLocationOverlay.disableMyLocation(); } catch (Throwable ignored) { }
++      myLocationOverlay = null;
++    }
+   }
+ 
+   @Override
+@@ -323,127 +442,42 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+   @SuppressWarnings("MissingPermission")
+   @Override
+   protected boolean displayMyLocation (@NonNull MapView mapView) {
+-    if (googleMap != null) {
+-      try {
+-        googleMap.setMyLocationEnabled(true);
++    try {
++      if (myLocationOverlay == null) {
++        myLocationOverlay = new MyLocationNewOverlay(mapView);
++        mapView.getOverlays().add(myLocationOverlay);
++      }
++      if (context.permissions().canAccessLocation()) {
++        myLocationOverlay.enableMyLocation();
+         return true;
+-      } catch (Throwable ignored) { }
+-    }
++      }
++    } catch (Throwable ignored) { }
+     return false;
+   }
+ 
+-  private GoogleMap googleMap;
+-
+-  private MapStyleOptions darkMapTheme;
+-  private MapStyleOptions getDarkMapTheme () {
+-    if (darkMapTheme == null) {
+-      darkMapTheme = MapStyleOptions.loadRawResourceStyle(context, R.raw.maps_night);
+-    }
+-    return darkMapTheme;
+-  }
+-
+   @Override
+   protected void onApplyMapType (int oldType, int newType) {
+-    if (googleMap != null) {
+-      if (oldType == Settings.MAP_TYPE_DARK) {
+-        try { googleMap.setMapStyle(null); } catch (Throwable ignored) { }
+-      } else if (newType == Settings.MAP_TYPE_DARK) {
+-        try { googleMap.setMapStyle(getDarkMapTheme()); } catch (Throwable ignored) { }
+-      }
+-      switch (newType) {
+-        case Settings.MAP_TYPE_DEFAULT:
+-          googleMap.setMapType(GoogleMap.MAP_TYPE_NORMAL);
+-          break;
+-        case Settings.MAP_TYPE_DARK:
+-          googleMap.setMapType(GoogleMap.MAP_TYPE_NORMAL);
+-          break;
+-        case Settings.MAP_TYPE_TERRAIN:
+-          googleMap.setMapType(GoogleMap.MAP_TYPE_TERRAIN);
+-          break;
+-        case Settings.MAP_TYPE_HYBRID:
+-        case Settings.MAP_TYPE_SATELLITE:
+-          googleMap.setMapType(GoogleMap.MAP_TYPE_HYBRID);
+-          break;
+-      }
++    MapView view = mapView();
++    if (view != null) {
++      applyMapType(newType, view);
+     }
+   }
+ 
+-  @Override
+-  public void onMapReady (GoogleMap googleMap) {
+-    if (isDestroyed()) {
+-      return;
+-    }
+-
+-    this.googleMap = googleMap;
+-
+-    googleMap.getUiSettings().setMyLocationButtonEnabled(false);
+-    googleMap.getUiSettings().setZoomControlsEnabled(false);
+-    googleMap.getUiSettings().setCompassEnabled(false);
+-    googleMap.setOnMyLocationChangeListener(this);
+-    googleMap.setOnMarkerClickListener(this);
+-
+-    googleMap.setOnCameraMoveStartedListener(this);
+-
+-    if (context.permissions().canAccessLocation()) {
+-      try { googleMap.setMyLocationEnabled(true); } catch (Throwable ignored) { }
+-    }
+-
+-    switch (mapType()) {
+-      case Settings.MAP_TYPE_DEFAULT:
+-        break;
+-      case Settings.MAP_TYPE_DARK:
+-        try { googleMap.setMapStyle(getDarkMapTheme()); } catch (Throwable ignored) { }
+-        break;
+-      case Settings.MAP_TYPE_TERRAIN:
+-        googleMap.setMapType(GoogleMap.MAP_TYPE_TERRAIN);
+-        break;
+-      case Settings.MAP_TYPE_SATELLITE:
+-      case Settings.MAP_TYPE_HYBRID:
+-        googleMap.setMapType(GoogleMap.MAP_TYPE_HYBRID);
+-        break;
+-    }
+-
+-    List<LocationPoint<MarkerData>> points = pointsOfInterest();
+-    for (LocationPoint<MarkerData> point : points) {
+-      if (point.data != null) {
+-        point.data.setPosition(point);
+-      } else {
+-        point.data = new MarkerData(tdlib, googleMap, point);
+-      }
+-    }
+-    boolean isSharing = isSharingLiveLocation();
+-    if (isSharing) {
+-      LocationPoint<MarkerData> point = myLocation(false);
+-      if (point != null) {
+-        if (point.data != null) {
+-          point.data.setPosition(point);
+-        } else {
+-          point.data = new MarkerData(tdlib, googleMap, point);
+-        }
+-      }
+-    }
+-    googleMap.moveCamera(buildCamera(mapView(), null, false, getArgumentsStrict().mode == MODE_DROPPED_PIN));
+-
+-    mapView().onResume();
+-
+-    executeScheduledAnimation();
+-  }
+-
+   @Override
+   protected void onPointOfInterestFocusStateChanged (LocationPoint<MarkerData> point, boolean isFocused) {
+-    if (point.data != null) {
+-      point.data.marker.setZIndex(isFocused ? 10f : point.isLiveLocation && point.message != null ? 1f : 0f);
+-    }
++    // OSMDroid markers do not expose z-ordering; focus state has no visual side effect here.
+   }
+ 
+   @Override
+   protected void onPointOfInterestAdded (LocationPoint<MarkerData> point, int toIndex) {
+-    if (googleMap != null) {
++    MapView view = mapView();
++    if (view != null) {
+       if (point.data != null) {
+         point.data.setPosition(point);
+       } else {
+-        point.data = new MarkerData(tdlib, googleMap, point);
++        point.data = new MarkerData(tdlib, view, point);
+       }
++      view.invalidate();
+     }
+   }
+ 
+@@ -453,6 +487,10 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+       point.data.remove();
+       point.data = null;
+     }
++    MapView view = mapView();
++    if (view != null) {
++      view.invalidate();
++    }
+   }
+ 
+   @Override
+@@ -469,151 +507,122 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+     }
+   }
+ 
+-  private CameraUpdate buildCamera (MapView mapView, @Nullable LocationPoint<MarkerData> specificPoint, boolean needBearing, boolean onlyFocus) {
+-    LocationPoint<MarkerData> singlePoint = specificPoint;
++  private Double singlePointZoom (@Nullable LocationPoint<MarkerData> specificPoint) {
++    MapView view = mapView();
++    if (specificPoint != null && view != null) {
++      double current = view.getZoomLevelDouble();
++      return Math.max(current, CLICK_ZOOM_LEVEL);
++    }
++    return DEFAULT_ZOOM_LEVEL;
++  }
++
++  private void moveCameraToInitial (@NonNull MapView mapView, boolean onlyFocus) {
++    LocationPoint<MarkerData> singlePoint = null;
+     List<LocationPoint<MarkerData>> pointOfInterests = pointsOfInterest();
+-    LocationPoint<MarkerData> myLocation = myLocation(true);
++    LocationPoint<MarkerData> myLoc = myLocation(true);
+ 
+-    if (singlePoint == null) {
+-      int totalCount = pointOfInterests.size();
+-      if (myLocation != null) {
+-        totalCount++;
++    if (myLoc == null) {
++      if (pointOfInterests.size() == 1) {
++        singlePoint = pointOfInterests.get(0);
+       }
+-      if (totalCount == 1) {
+-        singlePoint = myLocation != null ? myLocation : pointOfInterests.get(0);
++    } else {
++      if (pointOfInterests.isEmpty()) {
++        singlePoint = myLoc;
+       }
+     }
+ 
++    IMapController controller = mapView.getController();
+     if (singlePoint != null) {
+-      CameraPosition.Builder b = new CameraPosition.Builder();
+-      b.target(new LatLng(singlePoint.latitude, singlePoint.longitude));
+-      float zoom = DEFAULT_ZOOM_LEVEL;
+-      if (specificPoint != null) {
+-        zoom = Math.max(googleMap.getCameraPosition().zoom, CLICK_ZOOM_LEVEL);
+-      }
+-      b.zoom(zoom);
+-      if (needBearing) {
+-        b.bearing(singlePoint.bearing);
+-        b.tilt(45f);
+-      }
+-      return CameraUpdateFactory.newCameraPosition(b.build());
++      controller.setCenter(new GeoPoint(singlePoint.latitude, singlePoint.longitude));
++      controller.setZoom(DEFAULT_ZOOM_LEVEL);
++      return;
++    }
++
++    BoundingBox bounds = buildBounds(myLoc, pointOfInterests, onlyFocus);
++    if (bounds != null) {
++      zoomToBoundsSafe(mapView, bounds, false, Screen.dp(82f));
++    } else if (myLoc != null) {
++      controller.setCenter(new GeoPoint(myLoc.latitude, myLoc.longitude));
++      controller.setZoom(DEFAULT_ZOOM_LEVEL);
+     }
++  }
+ 
+-    LatLngBounds.Builder b = new LatLngBounds.Builder();
+-    if (myLocation != null) {
+-      b.include(new LatLng(myLocation.latitude, myLocation.longitude));
++  private @Nullable BoundingBox buildBounds (@Nullable LocationPoint<MarkerData> myLoc, @NonNull List<LocationPoint<MarkerData>> points, boolean onlyFocus) {
++    if (myLoc == null && points.isEmpty()) {
++      return null;
++    }
++    double minLat = Double.POSITIVE_INFINITY, maxLat = Double.NEGATIVE_INFINITY;
++    double minLng = Double.POSITIVE_INFINITY, maxLng = Double.NEGATIVE_INFINITY;
++    if (myLoc != null) {
++      minLat = Math.min(minLat, myLoc.latitude);
++      maxLat = Math.max(maxLat, myLoc.latitude);
++      minLng = Math.min(minLng, myLoc.longitude);
++      maxLng = Math.max(maxLng, myLoc.longitude);
+     }
+     if (onlyFocus) {
+-      if (hasFocusPoint()) {
+-        LocationPoint<MarkerData> point = pointOfInterests.get(0);
+-        b.include(new LatLng(point.latitude, point.longitude));
++      if (hasFocusPoint() && !points.isEmpty()) {
++        LocationPoint<MarkerData> p = points.get(0);
++        minLat = Math.min(minLat, p.latitude);
++        maxLat = Math.max(maxLat, p.latitude);
++        minLng = Math.min(minLng, p.longitude);
++        maxLng = Math.max(maxLng, p.longitude);
+       }
+     } else {
+-      for (LocationPoint<MarkerData> point : pointOfInterests) {
+-        b.include(new LatLng(point.latitude, point.longitude));
++      for (LocationPoint<MarkerData> p : points) {
++        minLat = Math.min(minLat, p.latitude);
++        maxLat = Math.max(maxLat, p.latitude);
++        minLng = Math.min(minLng, p.longitude);
++        maxLng = Math.max(maxLng, p.longitude);
+       }
+     }
+-
+-    LatLngBounds tmpBounds = b.build();
+-    LatLng center = tmpBounds.getCenter();
+-    int bound = 111;
+-    LatLng northEast = move(center, bound, bound);
+-    LatLng southWest = move(center, -bound, -bound);
+-    b.include(southWest);
+-    b.include(northEast);
+-
+-    LatLngBounds bounds = b.build();
+-
+-    int mapWidth = mapView.getMeasuredWidth();
+-    int mapHeight = mapView.getMeasuredHeight();
+-
+-    if (mapWidth == 0 || mapHeight == 0) {
+-      mapWidth = context.getContentView().getMeasuredWidth();
+-      mapHeight = context.getContentView().getMeasuredHeight();
+-    }
+-
+-    if (mapWidth == 0 || mapHeight == 0) {
+-      mapWidth = Screen.currentWidth();
+-      mapHeight = Screen.currentHeight();
++    if (minLat == Double.POSITIVE_INFINITY) {
++      return null;
+     }
+-
+-    return CameraUpdateFactory.newLatLngBounds(bounds, mapWidth, mapHeight, Screen.dp(82f));
++    // Pad bounds a touch so a single point still has breathing room.
++    double padLat = meterToLatitude(Screen.dp(111));
++    double padLng = meterToLongitude(Screen.dp(111), (minLat + maxLat) / 2);
++    return new BoundingBox(maxLat + padLat, maxLng + padLng, minLat - padLat, minLng - padLng);
+   }
+ 
+   private static final double EARTH_RADIUS = 6366198;
+-  /**
+-   * Create a new LatLng which lies toNorth meters north and toEast meters
+-   * east of startLL
+-   */
+-  private static LatLng move(LatLng startLL, double toNorth, double toEast) {
+-    double lonDiff = meterToLongitude(toEast, startLL.latitude);
+-    double latDiff = meterToLatitude(toNorth);
+-    return new LatLng(startLL.latitude + latDiff, startLL.longitude
+-      + lonDiff);
+-  }
+ 
+-  private static double meterToLongitude(double meterToEast, double latitude) {
++  private static double meterToLongitude (double meterToEast, double latitude) {
+     double latArc = Math.toRadians(latitude);
+     double radius = Math.cos(latArc) * EARTH_RADIUS;
+     double rad = meterToEast / radius;
+     return Math.toDegrees(rad);
+   }
+ 
+-
+-  private static double meterToLatitude(double meterToNorth) {
++  private static double meterToLatitude (double meterToNorth) {
+     double rad = meterToNorth / EARTH_RADIUS;
+     return Math.toDegrees(rad);
+   }
+ 
+   @Override
+   protected boolean onPositionRequested (@NonNull MapView mapView, @Nullable LocationPoint<MarkerData> point, boolean animated, boolean needBearing, boolean onlyFocus) {
+-    if (googleMap != null) {
+-      CameraUpdate cameraUpdate = buildCamera(mapView, point, needBearing, onlyFocus);
++    IMapController controller = mapView.getController();
++    if (point != null) {
++      GeoPoint target = new GeoPoint(point.latitude, point.longitude);
++      double zoom = singlePointZoom(point);
++      if (needBearing) {
++        try { mapView.setMapOrientation(point.bearing); } catch (Throwable ignored) { }
++      }
+       if (animated) {
+-        googleMap.animateCamera(cameraUpdate);
++        controller.animateTo(target, zoom, null);
+         return true;
+       } else {
+-        googleMap.moveCamera(cameraUpdate);
+-      }
+-    }
+-    return false;
+-  }
+-
+-  @Override
+-  public void onMyLocationChange (Location location) {
+-    Settings.instance().saveLastKnownLocation(location.getLatitude(), location.getLongitude(), location.getAccuracy());
+-    setMyLocation(location);
+-  }
+-
+-  @Override
+-  @SuppressWarnings("unchecked")
+-  public boolean onMarkerClick (Marker marker) {
+-    LocationPoint<MarkerData> point = (LocationPoint<MarkerData>) marker.getTag();
+-    if (point != null) {
+-      long chatId = 0;
+-      long messageId = 0;
+-      if (point.message != null) {
+-        chatId = point.message.chatId;
+-        messageId = point.message.id;
+-      } else if (point.isSelfLocation) {
+-        chatId = getArgumentsStrict().chatId;
+-        TdApi.Message outputMessage = tdlib.cache().findOutputLiveLocationMessage(chatId);
+-        if (outputMessage != null) {
+-          messageId = outputMessage.id;
+-        }
+-      }
+-      if (chatId != 0 && messageId != 0) {
+-        tdlib.ui().openChat(this, chatId, new TdlibUi.ChatOpenParameters().highlightMessage(new MessageId(chatId, messageId)).ensureHighlightAvailable());
++        controller.setCenter(target);
++        controller.setZoom(zoom);
++        return false;
+       }
+     }
+-    return true;
+-  }
+ 
+-  @Override
+-  public void onCameraMoveStarted (int reason) {
+-    if (reason == REASON_GESTURE) {
+-      onUserMovedCamera();
++    BoundingBox bounds = buildBounds(myLocation(true), pointsOfInterest(), onlyFocus);
++    if (bounds != null) {
++      zoomToBoundsSafe(mapView, bounds, animated, Screen.dp(82f));
++      return animated;
+     }
++    return false;
+   }
+ 
+   @Override
+@@ -636,50 +645,12 @@ final class MapGoogleController extends MapController<MapView, MapGoogleControll
+     };
+   }
+ 
+-  /*private boolean hasBearing;
+-  private float bearing;
+-  private FusedLocationProviderClient bearingClient;
+-  private LocationCallback bearingCallback;*/
+-
+   @Override
+   protected boolean onStartPeriodicBearingUpdates (@NonNull MapView mapView) {
+     return false;
+-    /*if (!U.checkLocationPermission(context)) {
+-    }
+-    if (bearingCallback == null) {
+-      bearingCallback = new com.google.android.gms.location.LocationCallback() {
+-        @Override
+-        public void onLocationResult (LocationResult locationResult) {
+-          super.onLocationResult(locationResult);
+-          Location location = locationResult.getLastLocation();
+-          hasBearing = true;
+-          bearing = location.getBearing();
+-          location.
+-          setMyLocation(location);
+-        }
+-      };
+-    }
+-    LocationRequest request = LocationRequest.create()
+-      .setPriority(LocationRequest.PRIORITY_HIGH_ACCURACY)
+-      .setInterval(2000)
+-      .setFastestInterval(500);
+-    bearingClient = LocationServices.getFusedLocationProviderClient((Context) context);
+-    try {
+-      bearingClient.requestLocationUpdates(request, bearingCallback, Looper.getMainLooper());
+-      return true;
+-    } catch (Throwable ignored) {
+-      bearingClient = null;
+-    }
+-    return false;*/
+   }
+ 
+   @Override
+   protected void onFinishPeriodicBearingUpdates (@NonNull MapView mapView) {
+-    /*if (bearingClient != null) {
+-      try { bearingClient.removeLocationUpdates(bearingCallback); } catch (Throwable ignored) { }
+-      bearingClient = null;
+-    }
+-    hasBearing = false;
+-    bearing = 0f;*/
+   }
+ }
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -231,13 +231,6 @@
+         android:resource="@xml/syncadapter" />
+     </service>
+ 
+-    <meta-data
+-      android:name="com.google.android.maps.v2.API_KEY"
+-      android:value="AIzaSyDzAoJrVB72LgqSZ1LP6Hpp8egGEJVH7PA" />
+-
+-    <uses-library
+-      android:name="com.google.android.maps"
+-      android:required="false" />
+     <uses-library
+       android:name="org.apache.http.legacy"
+       android:required="false" />
+diff --git a/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt b/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
+--- a/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
++++ b/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
+@@ -19,6 +19,7 @@ import androidx.work.Configuration
+ import com.google.firebase.messaging.FirebaseMessaging
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.MainScope
++import org.osmdroid.config.Configuration as OsmConfiguration
+ import org.thunderdog.challegram.push.FirebaseDeviceTokenRetriever
+ import org.thunderdog.challegram.service.PushHandler
+ import org.thunderdog.challegram.telegram.TdlibManager
+@@ -39,6 +40,8 @@ class BaseApplication : TgxApplication(), Configuration.Provider {
+     super.onCreate()
+     scope = MainScope()
+ 
++    OsmConfiguration.getInstance().userAgentValue = packageName
++
+     PushManagerBridge.initialize(
+       scope,
+ 
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLayout.java b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLayout.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLayout.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLayout.java
+@@ -28,15 +28,12 @@ import android.view.View;
+ import android.view.ViewGroup;
+ import android.widget.ImageView;
+ import android.widget.TextView;
+-import android.widget.Toast;
+ 
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ import androidx.annotation.RequiresApi;
+ import androidx.collection.LongSparseArray;
+ 
+-import com.google.android.gms.maps.MapsInitializer;
+-
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.BaseActivity;
+ import org.thunderdog.challegram.R;
+@@ -89,7 +86,6 @@ import java.util.Collections;
+ import java.util.List;
+ 
+ import me.vkryl.android.AnimatorUtils;
+-import me.vkryl.android.DeviceUtils;
+ import me.vkryl.android.animator.FactorAnimator;
+ import me.vkryl.android.widget.FrameLayoutFix;
+ import me.vkryl.core.ColorUtils;
+@@ -696,22 +692,7 @@ public class MediaLayout extends FrameLayoutFix implements
+ 
+     switch (toIndex) {
+       case 3: {
+-        boolean googleMapsInstalled;
+-        try {
+-          MapsInitializer.initialize(getContext());
+-          googleMapsInstalled = DeviceUtils.isApplicationInstalled(getContext(), U.PACKAGE_GOOGLE_MAPS, false);
+-        } catch (Throwable t) {
+-          googleMapsInstalled = false;
+-        }
+-        if (!googleMapsInstalled) {
+-          ViewController<?> c = UI.getCurrentStackItem(getContext());
+-          if (c != null) {
+-            c.openMissingGoogleMapsAlert();
+-          } else {
+-            UI.showToast(R.string.NoGoogleMaps, Toast.LENGTH_LONG);
+-          }
+-          return false;
+-        }
++        // OSMDroid-based picker does not depend on Google Play Services or the Google Maps app.
+         break;
+       }
+       case 1: {
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLocationMapView.java b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLocationMapView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLocationMapView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLocationMapView.java
+@@ -1,16 +1,23 @@
+ /*
+  * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
++ * Copyright (c) 2014 (tgx-android@pm.me)
+  *
+  * This program is free software: you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License as published by
+  * the Free Software Foundation, either version 3 of the License, or
+  * (at your option) any later version.
+  *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
+  * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  *
+  * File created on 21/10/2016
++ *
++ * FOSS adaptation: Google Maps replaced with OSMDroid (org.osmdroid:osmdroid-android).
+  */
+ package org.thunderdog.challegram.component.attach;
+ 
+@@ -30,13 +37,14 @@ import android.widget.ImageView;
+ 
+ import androidx.annotation.Nullable;
+ 
+-import com.google.android.gms.maps.CameraUpdate;
+-import com.google.android.gms.maps.CameraUpdateFactory;
+-import com.google.android.gms.maps.GoogleMap;
+-import com.google.android.gms.maps.MapView;
+-import com.google.android.gms.maps.OnMapReadyCallback;
+-import com.google.android.gms.maps.model.LatLng;
+-
++import org.osmdroid.api.IGeoPoint;
++import org.osmdroid.api.IMapController;
++import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
++import org.osmdroid.util.GeoPoint;
++import org.osmdroid.views.MapView;
++import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider;
++import org.osmdroid.views.overlay.mylocation.IMyLocationProvider;
++import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay;
+ import org.thunderdog.challegram.BaseActivity;
+ import org.thunderdog.challegram.Log;
+ import org.thunderdog.challegram.R;
+@@ -58,7 +66,7 @@ import me.vkryl.android.AnimatorUtils;
+ import me.vkryl.android.widget.FrameLayoutFix;
+ import me.vkryl.core.lambda.CancellableRunnable;
+ 
+-public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCallback, GoogleMap.OnMyLocationChangeListener, GoogleMap.OnCameraMoveListener, GoogleMap.OnCameraMoveStartedListener, GoogleMap.OnCameraIdleListener, GoogleMap.OnCameraMoveCanceledListener, View.OnClickListener, ActivityPermissionResult {
++public class MediaLocationMapView extends FrameLayoutFix implements View.OnClickListener, ActivityPermissionResult {
+   public interface Callback {
+     void onLocationUpdate (Location location, boolean custom, boolean gpsLocated, boolean preventRequest, boolean isSmallZoom);
+     void onForcedLocationReset ();
+@@ -87,7 +95,7 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+   private ImageView pinXView;
+   private CircleButton myLocationButton;
+ 
+-  private @Nullable GoogleMap googleMap;
++  private @Nullable MyLocationNewOverlay myLocationOverlay;
+ 
+   public static int getMapHeight (boolean big) {
+     int defaultSize = Screen.dp(150f);
+@@ -130,6 +138,9 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+       }
+     };
+     mapView.setLayoutParams(params);
++    mapView.setMultiTouchControls(true);
++    mapView.setBuiltInZoomControls(false);
++    mapView.setTileSource(TileSourceFactory.MAPNIK);
+     addView(mapView);
+ 
+     pinXView = new ImageView(getContext());
+@@ -191,16 +202,10 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+     themeProvider.addThemeBackgroundColorListener(this, ColorId.placeholder);
+     setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, mapHeight, Gravity.TOP));
+ 
+-    // Google Maps initialization
++    // OSMDroid MapView is ready immediately (no Google Play Services readiness dance).
++    // Defer initialization one tick so the host view is attached/ measured first.
+ 
+-    Background.instance().post(() -> {
+-      try {
+-        mapView.onCreate(null);
+-      } catch (Throwable ignored) {
+-        // initialized google shit
+-      }
+-      UI.post(() -> initMap());
+-    });
++    Background.instance().post(() -> UI.post(this::initMap));
+   }
+ 
+   @Override
+@@ -244,36 +249,39 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+ 
+   private void onMapTouchDown () {
+     getParent().getParent().requestDisallowInterceptTouchEvent(true);
+-    if (googleMap != null) {
+-      LatLng latLng = googleMap.getCameraPosition().target;
+-      touchLatitude = latLng.latitude;
+-      touchLongitude = latLng.longitude;
++    if (mapView != null) {
++      IGeoPoint c = mapView.getMapCenter();
++      touchLatitude = c.getLatitude();
++      touchLongitude = c.getLongitude();
+     }
+   }
+ 
+   private void onMapTouchMove () {
+     if (!userMovingLocation) {
+-      if (googleMap == null) {
++      if (mapView == null) {
+         return;
+       }
+-      LatLng latLng = googleMap.getCameraPosition().target;
+-      if (latLng.latitude == touchLatitude && latLng.longitude == touchLongitude) {
++      IGeoPoint c = mapView.getMapCenter();
++      if (c.getLatitude() == touchLatitude && c.getLongitude() == touchLongitude) {
+         return;
+       }
+       setUserMovingLocation(true);
+       setIgnoreMyLocation(true);
++      currentLocation = new Location("network");
++      currentLocation.setLatitude(c.getLatitude());
++      currentLocation.setLongitude(c.getLongitude());
++      setShowMyLocationButton(true);
++      if (callback != null) {
++        callback.onLocationUpdate(currentLocation, true, lastMyLocation != null, userMovingLocation || userForcedLocation, isSmallZoom(currentZoom()));
++      }
+     }
+   }
+ 
+-  private boolean cameraMoving;
+-
+   private void onMapTouchUp () {
+     saveLastLocation();
+     getParent().getParent().requestDisallowInterceptTouchEvent(false);
+     if (userMovingLocation) {
+-      if (!cameraMoving) {
+-        setUserMovingLocation(false);
+-      }
++      setUserMovingLocation(false);
+     }
+   }
+ 
+@@ -371,9 +379,13 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+     if ((flags & FLAG_DESTROYED) == 0) {
+       flags |= FLAG_DESTROYED;
+       try {
+-        mapView.onDestroy();
++        if (myLocationOverlay != null) {
++          myLocationOverlay.disableMyLocation();
++        }
++      } catch (Throwable ignored) { }
++      try {
++        mapView.onPause();
+       } catch (Throwable ignored) { }
+-
+     }
+   }
+ 
+@@ -389,42 +401,19 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+     }
+     flags |= FLAG_CREATED;
+     try {
+-      mapView.onCreate(null);
+-      mapView.getMapAsync(this);
+-    } catch (Throwable ignored) { }
+-  }
+-
+-  // Callbacks
+-
+-  private boolean checkLocationPermission () {
+-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+-      return getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
++      setupMap();
++    } catch (Throwable t) {
++      Log.e("Failed to initialize OSMDroid map", t);
+     }
+-    return true;
+   }
+ 
+-  @Override
+-  public void onMapReady (GoogleMap googleMap) {
+-    this.googleMap = googleMap;
++  private void setupMap () {
+     pinView.setAlpha(1f);
+ 
+-    try {
+-      if (checkLocationPermission()) {
+-        googleMap.setMyLocationEnabled(true);
+-      }
+-    } catch (Throwable t) {
+-      Log.e("No access to Google Play Services", t);
++    if (checkLocationPermission()) {
++      enableMyLocation();
+     }
+ 
+-    googleMap.getUiSettings().setMyLocationButtonEnabled(false);
+-    googleMap.getUiSettings().setZoomControlsEnabled(false);
+-    googleMap.getUiSettings().setCompassEnabled(false);
+-    googleMap.setOnMyLocationChangeListener(this);
+-    googleMap.setOnCameraMoveListener(this);
+-    googleMap.setOnCameraMoveStartedListener(this);
+-    googleMap.setOnCameraIdleListener(this);
+-    googleMap.setOnCameraMoveCanceledListener(this);
+-
+     if (currentLocation == null) {
+       Location currentLocation = MediaLocationFinder.instance().getLastKnownLocation();
+       if (currentLocation != null) {
+@@ -432,7 +421,7 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+       } else {
+         double latitude = 45.924197260584734;
+         double longitude = 6.870443522930145;
+-        float zoomLevel = googleMap.getMinZoomLevel();
++        double zoomLevel = mapView.getMinZoomLevel();
+         Settings.LastLocation location = Settings.instance().getViewedLocation();
+         if (location != null) {
+           latitude = location.latitude;
+@@ -448,32 +437,63 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+     resumeMap();
+   }
+ 
+-  private void saveLastLocation () {
+-    if (googleMap != null) {
+-      if (currentLocation == null) {
+-        currentLocation = new Location("network");
+-        currentLocation.setLatitude(googleMap.getCameraPosition().target.latitude);
+-        currentLocation.setLongitude(googleMap.getCameraPosition().target.longitude);
+-      }
+-      if (currentLocation != null) {
+-        Settings.instance().setViewedLocation(currentLocation.getLatitude(), currentLocation.getLongitude(), googleMap.getCameraPosition().zoom);
++  // Callbacks
++
++  private boolean checkLocationPermission () {
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
++      return getContext().checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
++    }
++    return true;
++  }
++
++  private void enableMyLocation () {
++    if (mapView == null) {
++      return;
++    }
++    try {
++      if (myLocationOverlay == null) {
++        myLocationOverlay = new MyLocationNewOverlay(new GpsMyLocationProvider(getContext()), mapView) {
++          @Override
++          public void onLocationChanged (Location location, IMyLocationProvider source) {
++            super.onLocationChanged(location, source);
++            if (location != null) {
++              MediaLocationMapView.this.onMyLocationChange(location);
++            }
++          }
++        };
++        mapView.getOverlays().add(myLocationOverlay);
++        mapView.invalidate();
+       }
++      myLocationOverlay.enableMyLocation();
++    } catch (Throwable ignored) { }
++  }
++
++  private void saveLastLocation () {
++    if (mapView != null && currentLocation != null) {
++      Settings.instance().setViewedLocation(currentLocation.getLatitude(), currentLocation.getLongitude(), currentZoom());
+     }
+   }
+ 
+-  private float defaultZoomLevel () {
+-    return googleMap == null ? -1 : userForcedLocation ? googleMap.getMaxZoomLevel() - 3 : googleMap.getMaxZoomLevel() - 5;
++  private float currentZoom () {
++    return mapView != null ? (float) mapView.getZoomLevelDouble() : 0f;
++  }
++
++  private double defaultZoomLevel () {
++    if (mapView == null) {
++      return -1;
++    }
++    return userForcedLocation ? mapView.getMaxZoomLevel() - 3 : mapView.getMaxZoomLevel() - 5;
+   }
+ 
+   private void positionMarker (Location location) {
+     positionMarker(location, defaultZoomLevel());
+   }
+ 
+-  private boolean isSmallZoom (float zoomLevel) {
+-    return googleMap == null || zoomLevel < googleMap.getMaxZoomLevel() - 10;
++  private boolean isSmallZoom (double zoomLevel) {
++    return mapView == null || zoomLevel < mapView.getMaxZoomLevel() - 10;
+   }
+ 
+-  private void positionMarker (Location location, float zoomLevel) {
++  private void positionMarker (Location location, double zoomLevel) {
+     positionMarkerInternal(location, zoomLevel);
+     setShowMyLocationButton(userForcedLocation);
+     if (callback != null) {
+@@ -576,9 +596,7 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+       return;
+     }
+ 
+-    if (googleMap != null) {
+-      googleMap.setMyLocationEnabled(true);
+-    }
++    enableMyLocation();
+ 
+     locationPointView.setShowProgress(false);
+     if (requestedByUser) {
+@@ -588,33 +606,37 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+ 
+   // positioning
+ 
+-  private void positionMarker (double lat, double lng, float zoomLevel) {
++  private void positionMarker (double lat, double lng, double zoomLevel) {
+     Location location = new Location("network");
+     location.setLatitude(lat);
+     location.setLongitude(lng);
+     positionMarker(location, zoomLevel);
+   }
+ 
+-  private void positionMarkerInternal (Location location, float zoomLevel) {
++  private void positionMarkerInternal (Location location, double zoomLevel) {
+     if (location == null) {
+       return;
+     }
+ 
+     currentLocation = location;
+ 
+-    if (userMovingLocation || googleMap == null) {
++    if (userMovingLocation || mapView == null) {
+       return;
+     }
+ 
+-    LatLng latLng = new LatLng(location.getLatitude(), location.getLongitude());
++    IMapController controller = mapView.getController();
++    GeoPoint geoPoint = new GeoPoint(location.getLatitude(), location.getLongitude());
+ 
+     if (didFirstMove) {
+-      CameraUpdate position = userForcedLocation || !ignoreMyLocation ? CameraUpdateFactory.newLatLngZoom(latLng, zoomLevel) : CameraUpdateFactory.newLatLng(latLng);
+-      googleMap.animateCamera(position);
++      if (userForcedLocation || !ignoreMyLocation) {
++        controller.animateTo(geoPoint, zoomLevel, null);
++      } else {
++        controller.animateTo(geoPoint);
++      }
+     } else {
+       didFirstMove = true;
+-      CameraUpdate position = CameraUpdateFactory.newLatLngZoom(latLng, zoomLevel);
+-      googleMap.moveCamera(position);
++      controller.setCenter(geoPoint);
++      controller.setZoom(zoomLevel);
+     }
+   }
+ 
+@@ -646,7 +668,7 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+         if (ignoreMyLocation) {
+           setShowMyLocationButton(true);
+           if (callback != null) {
+-            callback.onLocationUpdate(currentLocation, true, lastMyLocation != null, userMovingLocation || userForcedLocation, googleMap == null || isSmallZoom(googleMap.getCameraPosition().zoom));
++            callback.onLocationUpdate(currentLocation, true, lastMyLocation != null, userMovingLocation || userForcedLocation, mapView == null || isSmallZoom(currentZoom()));
+           }
+         }
+       }
+@@ -677,8 +699,7 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+     }
+   }
+ 
+-  @Override
+-  public void onMyLocationChange (Location location) {
++  private void onMyLocationChange (Location location) {
+     lastMyLocation = location;
+     if (location != null) {
+       Settings.instance().saveLastKnownLocation(location.getLatitude(), location.getLongitude(), location.getAccuracy());
+@@ -689,54 +710,4 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+       saveLastLocation();
+     }
+   }
+-
+-  @Override
+-  public void onCameraMove () {
+-    if (userMovingLocation && googleMap != null) {
+-      LatLng latLng = googleMap.getCameraPosition().target;
+-      Location location = new Location("network");
+-      location.setLatitude(latLng.latitude);
+-      location.setLongitude(latLng.longitude);
+-      currentLocation = location;
+-      setShowMyLocationButton(true);
+-      if (callback != null) {
+-        callback.onLocationUpdate(location, true, lastMyLocation != null, userMovingLocation || userForcedLocation, true);
+-      }
+-    }
+-  }
+-
+-  private void setCameraMoving (boolean moving) {
+-    if (this.cameraMoving != moving) {
+-      this.cameraMoving = moving;
+-      if (!cameraMoving) {
+-        if (userMovingLocation) {
+-          setUserMovingLocation(false);
+-        } else {
+-          saveLastLocation();
+-        }
+-      }
+-    }
+-  }
+-
+-  @Override
+-  public void onCameraIdle () {
+-    setCameraMoving(false);
+-    saveLastLocation();
+-  }
+-
+-  @Override
+-  public void onCameraMoveCanceled () {
+-    setCameraMoving(false);
+-  }
+-
+-  private boolean ignoredFirstMove;
+-
+-  @Override
+-  public void onCameraMoveStarted (int i) {
+-    if (ignoredFirstMove) {
+-      setCameraMoving(true);
+-    } else {
+-      ignoredFirstMove = true;
+-    }
+-  }
+ }
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -74,8 +74,8 @@ firebase-messaging-latest = "26.0.3"
+ google-play-billing-latest = "9.2.1"
+ google-play-services-base-latest = "18.11.1"
+ google-play-services-basement-latest = "18.12.1"
+-google-play-services-maps-latest = "20.1.0"
+-google-play-services-location-latest = "21.4.0"
++
++osmdroid = "6.1.20"
+ 
+ # marshmallow
+ 
+@@ -89,7 +89,6 @@ firebase-messaging-marshmallow = "25.1.3"
+ 
+ google-play-services-base-marshmallow = "18.10.1"
+ google-play-services-basement-marshmallow = "18.11.0"
+-google-play-services-maps-marshmallow = "20.0.0"
+ 
+ # lollipop
+ 
+@@ -106,8 +105,6 @@ firebase-messaging-lollipop = "24.1.2" # 25.0.0+ requires minSdk 23
+ google-play-billing-lollipop = "8.0.0" # 9.1.0+ requires minSdk 23
+ google-play-services-base-lollipop = "18.7.2" # 18.8.0+ requires minSdk 23
+ google-play-services-basement-lollipop = "18.7.1" # 18.7.2 was not released
+-google-play-services-maps-lollipop = "19.2.0"
+-google-play-services-location-lollipop = "21.3.0"
+ 
+ # legacy
+ 
+@@ -131,8 +128,6 @@ androidx-palette-legacy = "1.0.0" # 1.1.0 requires minSdk 23
+ firebase-messaging-legacy = "22.0.0" # 23.0.0+ requires minSdk 19
+ 
+ google-play-services-base-legacy = "17.6.0" # 18.0.0+ requires minSdk 21
+-google-play-services-maps-legacy = "17.0.1"
+-google-play-services-location-legacy = "18.0.0"
+ 
+ [libraries]
+ desugaring = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugaring" }
+@@ -258,14 +253,7 @@ google-play-services-basement-lollipop = { module = "com.google.android.gms:play
+ google-play-services-basement-marshmallow = { module = "com.google.android.gms:play-services-basement", version.ref = "google-play-services-basement-marshmallow" }
+ google-play-services-basement-latest = { module = "com.google.android.gms:play-services-basement", version.ref = "google-play-services-basement-latest" }
+ 
+-google-play-services-maps-legacy = { module = "com.google.android.gms:play-services-maps", version.ref = "google-play-services-maps-legacy" }
+-google-play-services-maps-lollipop = { module = "com.google.android.gms:play-services-maps", version.ref = "google-play-services-maps-lollipop" }
+-google-play-services-maps-marshmallow = { module = "com.google.android.gms:play-services-maps", version.ref = "google-play-services-maps-marshmallow" }
+-google-play-services-maps-latest = { module = "com.google.android.gms:play-services-maps", version.ref = "google-play-services-maps-latest" }
+-
+-google-play-services-location-legacy = { module = "com.google.android.gms:play-services-location", version.ref = "google-play-services-location-legacy" }
+-google-play-services-location-lollipop = { module = "com.google.android.gms:play-services-location", version.ref = "google-play-services-location-lollipop" }
+-google-play-services-location-latest = { module = "com.google.android.gms:play-services-location", version.ref = "google-play-services-location-latest" }
++osmdroid = { module = "org.osmdroid:osmdroid-android", version.ref = "osmdroid" }
+ 
+ huawei-agconnect = { module = "com.huawei.agconnect:agcp", version.ref = "huawei-agcp" }
+ huawei-hms = { module = "com.huawei.hms:push", version.ref = "huawei-hms" }

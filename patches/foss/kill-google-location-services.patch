@@ -1,0 +1,923 @@
+From: Kartatz <105828205+Kartatz@users.noreply.github.com>
+Subject: [PATCH] [TF][KILL] kill Google Location Services
+
+Upstream-commit: fc61b645cc0c4f3b647a7c053d5d8db6e8ae666a
+---
+diff --git a/app/src/google/main/java/org/thunderdog/challegram/location/GoogleLocationRetriever.java b/app/src/google/main/java/org/thunderdog/challegram/location/GoogleLocationRetriever.java
+deleted file mode 100644
+--- a/app/src/google/main/java/org/thunderdog/challegram/location/GoogleLocationRetriever.java
++++ /dev/null
+@@ -1,172 +0,0 @@
+-/*
+- * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
+- *
+- * File created on 22/10/2022
+- */
+-package org.thunderdog.challegram.location;
+-
+-import android.location.Location;
+-
+-import com.google.android.gms.common.api.GoogleApiClient;
+-import com.google.android.gms.common.api.PendingResult;
+-import com.google.android.gms.common.api.Status;
+-import com.google.android.gms.location.LocationListener;
+-import com.google.android.gms.location.LocationRequest;
+-import com.google.android.gms.location.LocationServices;
+-import com.google.android.gms.location.LocationSettingsRequest;
+-import com.google.android.gms.location.LocationSettingsResult;
+-import com.google.android.gms.location.LocationSettingsStatusCodes;
+-
+-import org.thunderdog.challegram.BaseActivity;
+-import org.thunderdog.challegram.Log;
+-import org.thunderdog.challegram.tool.Intents;
+-import org.thunderdog.challegram.tool.UI;
+-import org.thunderdog.challegram.unsorted.LocationRetriever;
+-
+-import me.vkryl.core.lambda.CancellableRunnable;
+-import me.vkryl.core.lambda.RunnableBool;
+-
+-public class GoogleLocationRetriever extends LocationRetriever {
+-  private GoogleApiClient googleClient;
+-  private boolean isUnavailable;
+-
+-  public GoogleLocationRetriever (BaseActivity context) {
+-    super(context);
+-
+-    GoogleApiClient.Builder b = new GoogleApiClient.Builder(context);
+-    b.addApi(LocationServices.API);
+-    b.addOnConnectionFailedListener(connectionResult -> {
+-      isUnavailable = true;
+-      onLocationFetchFailed();
+-    });
+-    googleClient = b.build();
+-    googleClient.connect();
+-  }
+-
+-  @Override
+-  public void performDestroy () {
+-    if (googleClient != null) {
+-      try {
+-        googleClient.disconnect();
+-      } catch (Throwable t) {
+-        Log.w("GoogleApiClient.disconnect() failed", t);
+-      }
+-      googleClient = null;
+-    }
+-  }
+-
+-  @Override
+-  public void checkPermissions (RunnableBool callback) {
+-    try {
+-      final LocationSettingsRequest.Builder builder = new LocationSettingsRequest.Builder()
+-        .addLocationRequest(LocationRequest.create())
+-        .setAlwaysShow(true);
+-      final LocationSettingsRequest request = builder.build();
+-      final PendingResult<LocationSettingsResult> result =
+-        LocationServices.SettingsApi.checkLocationSettings(googleClient, request);
+-
+-      result.setResultCallback(result1 -> {
+-        final Status status = result1.getStatus();
+-        switch (status.getStatusCode()) {
+-          case LocationSettingsStatusCodes.RESOLUTION_REQUIRED: {
+-            try {
+-              activity.putActivityResultHandler(Intents.ACTIVITY_RESULT_GOOGLE_LOCATION_REQUEST, (requestCode, resultCode, data) -> {
+-                // TODO check if permission request rejected?
+-                callback.runWithBool(true);
+-              });
+-              status.startResolutionForResult(activity, Intents.ACTIVITY_RESULT_GOOGLE_LOCATION_REQUEST);
+-            } catch (Throwable t) {
+-              callback.runWithBool(false);
+-            }
+-            break;
+-          }
+-          case LocationSettingsStatusCodes.SUCCESS:
+-          case LocationSettingsStatusCodes.SETTINGS_CHANGE_UNAVAILABLE:
+-          default: {
+-            callback.runWithBool(true);
+-            break;
+-          }
+-        }
+-      });
+-    } catch (Throwable t) {
+-      Log.w("GoogleLocationRetriever.retrieveLocation() failed", t);
+-      callback.runWithBool(false);
+-    }
+-  }
+-
+-  @Override
+-  protected void retrieveLocation () {
+-    if (isUnavailable) {
+-      onLocationFetchFailed();
+-      return;
+-    }
+-    checkPermissions((havePermissions) -> {
+-      if (havePermissions) {
+-        retrieveLocationImpl();
+-      } else {
+-        onLocationFetchFailed();
+-      }
+-    });
+-  }
+-
+-  private static final long LOCATION_MAX_WAIT_TIME = 3000L;
+-  private static final boolean USE_LAST_KNOWN_LOCATION = false;
+-
+-  private void retrieveLocationImpl () {
+-    final CancellableRunnable[] timeout = new CancellableRunnable[1];
+-    final boolean[] sent = new boolean[1];
+-    final LocationListener listener = location -> {
+-      timeout[0].cancel();
+-      if (!sent[0]) {
+-        sent[0] = true;
+-        onLocationRetrieved(location);
+-      }
+-    };
+-    timeout[0] = new CancellableRunnable() {
+-      @Override
+-      public void act () {
+-        if (!sent[0]) {
+-          sent[0] = true;
+-          try {
+-            LocationServices.FusedLocationApi.removeLocationUpdates(googleClient, listener);
+-          } catch (Throwable t) {
+-            Log.w("Error removeLocationUpdates", t);
+-          }
+-          Location location = null;
+-          try {
+-            location = LocationServices.FusedLocationApi.getLastLocation(googleClient);
+-          } catch (SecurityException ignored) { }
+-          catch (Throwable t) {
+-            Log.w("getLastLocation error", t);
+-          }
+-          if (location != null) {
+-            onLocationRetrieved(location);
+-          } else {
+-            onLocationFetchFailed();
+-          }
+-        }
+-      }
+-    };
+-    UI.post(timeout[0], LOCATION_MAX_WAIT_TIME);
+-    try {
+-      LocationRequest request = LocationRequest.create().setPriority(LocationRequest.PRIORITY_HIGH_ACCURACY).setExpirationDuration(LOCATION_MAX_WAIT_TIME).setNumUpdates(1).setMaxWaitTime(5000L);
+-      LocationServices.FusedLocationApi.requestLocationUpdates(googleClient, request, listener);
+-    } catch (SecurityException ignored) {
+-      sent[0] = true;
+-      onLocationFetchFailed();
+-    } catch (Throwable t) {
+-      Log.w("requestLocationUpdates error", t);
+-      sent[0] = true;
+-      onLocationFetchFailed();
+-    }
+-  }
+-}
+diff --git a/app/src/google/main/java/org/thunderdog/challegram/location/LocationRetrieverFactory.java b/app/src/google/main/java/org/thunderdog/challegram/location/LocationRetrieverFactory.java
+deleted file mode 100644
+--- a/app/src/google/main/java/org/thunderdog/challegram/location/LocationRetrieverFactory.java
++++ /dev/null
+@@ -1,24 +0,0 @@
+-/*
+- * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
+- *
+- * File created on 22/10/2022
+- */
+-package org.thunderdog.challegram.location;
+-
+-import org.thunderdog.challegram.BaseActivity;
+-import org.thunderdog.challegram.unsorted.LocationRetriever;
+-
+-public class LocationRetrieverFactory {
+-  public static LocationRetriever newRetriever (BaseActivity context) {
+-    return new GoogleLocationRetriever(context);
+-  }
+-}
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLocationMapView.java b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLocationMapView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLocationMapView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaLocationMapView.java
+@@ -30,14 +30,6 @@ import android.widget.ImageView;
+ 
+ import androidx.annotation.Nullable;
+ 
+-import com.google.android.gms.common.api.GoogleApiClient;
+-import com.google.android.gms.common.api.PendingResult;
+-import com.google.android.gms.common.api.Status;
+-import com.google.android.gms.location.LocationRequest;
+-import com.google.android.gms.location.LocationServices;
+-import com.google.android.gms.location.LocationSettingsRequest;
+-import com.google.android.gms.location.LocationSettingsResult;
+-import com.google.android.gms.location.LocationSettingsStatusCodes;
+ import com.google.android.gms.maps.CameraUpdate;
+ import com.google.android.gms.maps.CameraUpdateFactory;
+ import com.google.android.gms.maps.GoogleMap;
+@@ -381,12 +373,7 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+       try {
+         mapView.onDestroy();
+       } catch (Throwable ignored) { }
+-      if (googleClient != null) {
+-        try {
+-          googleClient.disconnect();
+-        } catch (Throwable ignored) { }
+-        googleClient = null;
+-      }
++
+     }
+   }
+ 
+@@ -555,15 +542,13 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+     setIgnoreMyLocation(false, true);
+   }
+ 
+-  private GoogleApiClient googleClient;
+-  private boolean noGoogleApiClient;
+   private boolean locationResolutionRequired;
+ 
+   public void onResolutionComplete (boolean isOk) {
+     locationPointView.setShowProgress(isOk);
+     if (isOk) {
+       locationResolutionRequired = false;
+-      checkLocationSettings(true, false);
++      focusOnMyLocation();
+     }
+   }
+ 
+@@ -595,80 +580,10 @@ public class MediaLocationMapView extends FrameLayoutFix implements OnMapReadyCa
+       googleMap.setMyLocationEnabled(true);
+     }
+ 
+-    if (noGoogleApiClient) {
+-      locationPointView.setShowProgress(false);
+-      if (requestedByUser) {
+-        focusOnMyLocation();
+-      }
+-      return;
++    locationPointView.setShowProgress(false);
++    if (requestedByUser) {
++      focusOnMyLocation();
+     }
+-
+-    try {
+-      if (googleClient == null) {
+-        GoogleApiClient.Builder b = new GoogleApiClient.Builder(getContext());
+-        b.addApi(LocationServices.API);
+-        b.addOnConnectionFailedListener(connectionResult -> {
+-          if (!noGoogleApiClient) {
+-            noGoogleApiClient = true;
+-            checkLocationSettings(false, false);
+-          }
+-        });
+-        googleClient = b.build();
+-        googleClient.connect();
+-      }
+-
+-      LocationSettingsRequest.Builder builder = new LocationSettingsRequest.Builder()
+-          .addLocationRequest(LocationRequest.create())
+-          .setAlwaysShow(true);
+-
+-      final LocationSettingsRequest request = builder.build();
+-      final PendingResult<LocationSettingsResult> result =
+-          LocationServices.SettingsApi.checkLocationSettings(googleClient, request);
+-
+-      result.setResultCallback(result1 -> {
+-        final Status status = result1.getStatus();
+-        //final LocationSettingsStates state = result.getLocationSettingsStates();
+-        switch (status.getStatusCode()) {
+-          case LocationSettingsStatusCodes.RESOLUTION_REQUIRED: {
+-            if (!requestedByUser || disablePrompts) {
+-              setShowMyLocationButton(true);
+-              locationResolutionRequired = true;
+-              break;
+-            }
+-
+-            try {
+-              status.startResolutionForResult(((BaseActivity) getContext()), Intents.ACTIVITY_RESULT_RESOLUTION);
+-            } catch (Throwable t) {
+-              // Ignore the error.
+-            }
+-            break;
+-          }
+-          case LocationSettingsStatusCodes.SUCCESS: {
+-            if (requestedByUser) {
+-              if (!result1.getLocationSettingsStates().isLocationUsable()) {
+-                locationPointView.setShowProgress(false);
+-              }
+-              focusOnMyLocation();
+-            }
+-            break;
+-          }
+-          case LocationSettingsStatusCodes.SETTINGS_CHANGE_UNAVAILABLE:
+-          default: {
+-            locationPointView.setShowProgress(false);
+-            if (requestedByUser) {
+-              focusOnMyLocation();
+-            }
+-            break;
+-          }
+-        }
+-      });
+-    } catch (Throwable t) {
+-      Log.w("Error", t);
+-      noGoogleApiClient = true;
+-      checkLocationSettings(requestedByUser, disablePrompts);
+-    }
+-
+-    // GoogleApiClient client = new GoogleApiClient.Builder(getContext()).addApiIfAvailable(Drive).build();
+   }
+ 
+   // positioning
+diff --git a/app/src/main/java/org/thunderdog/challegram/helper/LocationHelper.java b/app/src/main/java/org/thunderdog/challegram/helper/LocationHelper.java
+--- a/app/src/main/java/org/thunderdog/challegram/helper/LocationHelper.java
++++ b/app/src/main/java/org/thunderdog/challegram/helper/LocationHelper.java
+@@ -22,32 +22,16 @@ import android.content.pm.PackageManager;
+ import android.location.Location;
+ import android.location.LocationManager;
+ import android.os.Build;
+-import android.os.Looper;
++import android.os.Bundle;
+ 
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
+-import com.google.android.gms.common.api.ApiException;
+-import com.google.android.gms.common.api.GoogleApiClient;
+-import com.google.android.gms.common.api.ResolvableApiException;
+-import com.google.android.gms.location.FusedLocationProviderClient;
+-import com.google.android.gms.location.LocationAvailability;
+-import com.google.android.gms.location.LocationRequest;
+-import com.google.android.gms.location.LocationResult;
+-import com.google.android.gms.location.LocationServices;
+-import com.google.android.gms.location.LocationSettingsRequest;
+-import com.google.android.gms.location.LocationSettingsResponse;
+-import com.google.android.gms.location.LocationSettingsStatusCodes;
+-import com.google.android.gms.tasks.Task;
+-
+ import org.thunderdog.challegram.BaseActivity;
+-import org.thunderdog.challegram.BuildConfig;
+ import org.thunderdog.challegram.Log;
+ import org.thunderdog.challegram.U;
+ import org.thunderdog.challegram.config.Config;
+-import org.thunderdog.challegram.config.Device;
+ import org.thunderdog.challegram.navigation.ActivityResultHandler;
+-import org.thunderdog.challegram.tool.Intents;
+ import org.thunderdog.challegram.tool.UI;
+ import org.thunderdog.challegram.unsorted.Settings;
+ import org.thunderdog.challegram.util.ActivityPermissionResult;
+@@ -138,12 +122,8 @@ public class LocationHelper implements ActivityResultHandler {
+     if (this.lastSignal != null) {
+       this.lastSignal[0] = true;
+     }
+-    // TODO
+   }
+ 
+-  @SuppressWarnings("deprecation")
+-  private GoogleApiClient client; // TODO: rework to GoogleApi
+-
+   public static final int ERROR_CODE_NONE = 0;
+   public static final int ERROR_CODE_PERMISSION = -1;
+   public static final int ERROR_CODE_RESOLUTION = -2;
+@@ -168,7 +148,6 @@ public class LocationHelper implements ActivityResultHandler {
+     return PackageManager.PERMISSION_GRANTED;
+   }
+ 
+-  @SuppressWarnings("deprecation")
+   private void receiveLocationInternal (final BaseActivity activity, final boolean allowResolution, final boolean onlyCheck, final boolean skipAlert) {
+     final boolean[] sendStatus = new boolean[1];
+     lastSignal = sendStatus;
+@@ -203,214 +182,17 @@ public class LocationHelper implements ActivityResultHandler {
+       }
+     }
+ 
+-    try {
+-      if (client == null) {
+-        // TODO rework to GoogleApi
+-        GoogleApiClient.Builder b = new GoogleApiClient.Builder(context);
+-        b.addApi(LocationServices.API);
+-        client = b.build();
+-        client.connect();
+-      }
+-
+-      final LocationSettingsRequest.Builder b = new LocationSettingsRequest.Builder()
+-        .addLocationRequest(LocationRequest.create())
+-        .setAlwaysShow(true);
+-      final LocationSettingsRequest request = b.build();
+-      Task<LocationSettingsResponse> task = LocationServices.getSettingsClient(context).checkLocationSettings(request);
+-      task.addOnCompleteListener(task1 -> {
+-        if (sendStatus[0]) {
+-          return;
+-        }
+-        try {
+-          LocationSettingsResponse response = task1.getResult(ApiException.class);
+-          if (onlyCheck) {
+-            onReceiveLocation(null);
+-            return;
+-          }
+-          receiveCurrentLocation(sendStatus, true);
+-        } catch (ApiException exception) {
+-          boolean retryWithoutGoogle = false;
+-          switch (exception.getStatusCode()) {
+-            case LocationSettingsStatusCodes.RESOLUTION_REQUIRED: {
+-              if (!allowResolution) {
+-                /*if (onlyCheck) {
+-                  onReceiveLocationFailure(ERROR_CODE_PERMISSION);
+-                } else {
+-                  receiveCurrentLocation(sendStatus, false);
+-                }*/
+-                onReceiveLocationFailure(ERROR_CODE_PERMISSION);
+-                return;
+-              }
+-              try {
+-                ResolvableApiException resolvable = (ResolvableApiException) exception;
+-                BaseActivity activity1 = UI.getContext(context);
+-                activity1.putActivityResultHandler(Intents.ACTIVITY_RESULT_RESOLUTION_INLINE, LocationHelper.this);
+-                resolvable.startResolutionForResult(
+-                  activity1,
+-                  Intents.ACTIVITY_RESULT_RESOLUTION_INLINE);
+-              } catch (Throwable t) {
+-                retryWithoutGoogle = true;
+-              }
+-              break;
+-            }
+-            case LocationSettingsStatusCodes.SETTINGS_CHANGE_UNAVAILABLE:
+-            default: {
+-              retryWithoutGoogle = true;
+-              break;
+-            }
+-          }
+-          if (retryWithoutGoogle) {
+-            if (onlyCheck) {
+-              onReceiveLocationFailure(ERROR_CODE_PERMISSION);
+-            } else {
+-              receiveCurrentLocation(sendStatus, false);
+-            }
+-          }
+-        }
+-      });
+-    } catch (Throwable t) {
+-      if (onlyCheck) {
+-        onReceiveLocationFailure(ERROR_CODE_UNKNOWN);
+-        return;
+-      }
+-      receiveCurrentLocation(sendStatus, false);
++    if (onlyCheck) {
++      onReceiveLocation(null);
++      return;
+     }
+-  }
+-
+-  private void receiveCurrentLocation (boolean[] signal, boolean tryGoogleClient) {
+-    if (BuildConfig.DEBUG && !Device.IS_SAMSUNG_SGS8 && false) {
+-      Location location = new Location("network");
+-
+-      //Position, decimal degrees
+-      double lat = 25.2524984194875;
+-      double lon = 55.35813992608936;
+-
+-      //Earth’s radius, sphere
+-      double R=6378137;
+ 
+-      //offsets in meters
+-      double dn = Math.random() * 8000.0;
+-      double de = Math.random() * 8000.0;
+-
+-      //Coordinate offsets in radians
+-      double dLat = dn/R;
+-      double dLon = de/(R*Math.cos(Math.PI*lat/180.0));
+-
+-      //OffsetPosition, decimal degrees
+-      double latO = lat + dLat * 180.0/Math.PI;
+-      double lonO = lon + dLon * 180/Math.PI;
+-
+-      location.setLatitude(latO);
+-      location.setLongitude(lonO);
+-
+-      onReceiveLocation(location);
+-    } else if (tryGoogleClient) {
+-      receiveLocationViaGoogleClient(signal);
+-    } else {
+-      receiveLocationViaManager(signal);
+-    }
++    receiveLocationViaManager(sendStatus);
+   }
+ 
+   @Override
+   public void onActivityResult (int requestCode, int resultCode, Intent data) {
+-    if (requestCode != Intents.ACTIVITY_RESULT_RESOLUTION_INLINE || lastSignal == null || lastSignal[0]) {
+-      return;
+-    }
+-    if (resultCode == Activity.RESULT_OK) {
+-      receiveCurrentLocation(lastSignal, true);
+-    } else {
+-      onReceiveLocationFailure(ERROR_CODE_RESOLUTION);
+-    }
+-  }
+-
+-  private void receiveLocationViaGoogleClient (final boolean[] signal) {
+-    if (signal[0]) {
+-      return;
+-    }
+-
+-    if (checkLocationPermissions(context, needBackground) != PackageManager.PERMISSION_GRANTED) {
+-      onReceiveLocationFailure(ERROR_CODE_PERMISSION);
+-      return;
+-    }
+-
+-    final FusedLocationProviderClient locationClient = LocationServices.getFusedLocationProviderClient(context);
+-    final CancellableRunnable[] timeout = new CancellableRunnable[1];
+-    /*final LocationListener listener = new LocationListener() {
+-      @Override
+-      public void onLocationChanged (Location location) {
+-        timeout[0].cancel();
+-        if (!signal[0]) {
+-          signal[0] = true;
+-          onReceiveLocation(location);
+-        }
+-      }
+-    };*/
+-    final com.google.android.gms.location.LocationCallback callback = new com.google.android.gms.location.LocationCallback() {
+-      @Override
+-      public void onLocationResult (LocationResult locationResult) {
+-        timeout[0].cancel();
+-        if (!signal[0]) {
+-          signal[0] = true;
+-          onReceiveLocation(locationResult.getLastLocation());
+-        }
+-        try { locationClient.removeLocationUpdates(this); } catch (Throwable ignored) { }
+-      }
+-
+-      @Override
+-      public void onLocationAvailability (LocationAvailability locationAvailability) {
+-        if (!locationAvailability.isLocationAvailable()) {
+-          timeout[0].cancel();
+-          if (!signal[0]) {
+-            signal[0] = true;
+-            onReceiveLocationFailure(ERROR_CODE_PERMISSION);
+-          }
+-          try { locationClient.removeLocationUpdates(this); } catch (Throwable ignored) { }
+-        }
+-      }
+-    };
+-    timeout[0] = new CancellableRunnable() {
+-      @Override
+-      public void act () {
+-        if (!signal[0]) {
+-          signal[0] = true;
+-          try { locationClient.removeLocationUpdates(callback); } catch (Throwable ignored) { }
+-          Location location = null;
+-          try {
+-            location = locationClient.getLastLocation().getResult();
+-          } catch (SecurityException ignored) { }
+-            catch (Throwable t) {
+-            Log.w("getLastLocation error", t);
+-          }
+-          if (location == null && allowCached) {
+-            location = U.getLastKnownLocation(context, false);
+-          }
+-          if (location != null) {
+-            onReceiveLocation(location);
+-          } else {
+-            onReceiveLocationFailure(ERROR_CODE_TIMEOUT);
+-          }
+-        }
+-      }
+-    };
+-    timeout[0].removeOnCancel(UI.getAppHandler());
+-    if (this.timeout != -1) {
+-      UI.post(timeout[0], this.timeout);
+-    }
+-    try {
+-      LocationRequest request = LocationRequest.create()
+-        .setPriority(UI.isResumed() ? LocationRequest.PRIORITY_HIGH_ACCURACY : LocationRequest.PRIORITY_BALANCED_POWER_ACCURACY)
+-        .setNumUpdates(1)
+-        .setMaxWaitTime(5000);
+-      if (this.timeout != -1) {
+-        request.setExpirationDuration(this.timeout);
+-      }
+-      locationClient.requestLocationUpdates(request, callback, Looper.getMainLooper());
+-    } catch (Throwable t) {
+-      signal[0] = true;
+-      boolean[] newSignal = new boolean[1];
+-      this.lastSignal = newSignal;
+-      receiveLocationViaManager(newSignal);
+-    }
++    // No-op: Google Play Services location-settings resolution is unavailable in the FOSS build.
+   }
+ 
+   private void receiveLocationViaManager (final boolean[] signal) {
+@@ -436,7 +218,7 @@ public class LocationHelper implements ActivityResultHandler {
+           try {
+             manager.removeUpdates(this);
+           } catch (SecurityException ignored) { }
+-            catch (Throwable t) {
++          catch (Throwable t) {
+             Log.e("LocationManager.removeUpdates filed. Probable resource leak", t);
+           }
+           if (!signal[0]) {
+@@ -444,6 +226,15 @@ public class LocationHelper implements ActivityResultHandler {
+             onReceiveLocation(location);
+           }
+         }
++
++        @Override
++        public void onStatusChanged (String provider, int status, Bundle extras) { }
++
++        @Override
++        public void onProviderEnabled (String provider) { }
++
++        @Override
++        public void onProviderDisabled (String provider) { }
+       };
+       timeout[0] = new CancellableRunnable() {
+         @Override
+@@ -496,9 +287,6 @@ public class LocationHelper implements ActivityResultHandler {
+   }
+ 
+   public static Location getLastKnownLocation (Context context, boolean allowGoogleClient) {
+-    if (allowGoogleClient) {
+-      // TODO final FusedLocationProviderClient locationClient = LocationServices.getFusedLocationProviderClient(context);
+-    }
+     Settings.LastLocation lastLocation = Settings.instance().getLastKnownLocation();
+     if (lastLocation != null) {
+       Location location = new Location("network");
+@@ -511,9 +299,5 @@ public class LocationHelper implements ActivityResultHandler {
+   }
+ 
+   public void destroy () {
+-    if (client != null) {
+-      try { client.disconnect(); } catch (Throwable ignored) { }
+-      client = null;
+-    }
+   }
+ }
+diff --git a/app/src/main/java/org/thunderdog/challegram/tool/Intents.java b/app/src/main/java/org/thunderdog/challegram/tool/Intents.java
+--- a/app/src/main/java/org/thunderdog/challegram/tool/Intents.java
++++ b/app/src/main/java/org/thunderdog/challegram/tool/Intents.java
+@@ -80,7 +80,6 @@ public class Intents {
+   public static final int ACTIVITY_RESULT_RINGTONE_NOTIFICATION = 108;
+   public static final int ACTIVITY_RESULT_VIDEO_CAPTURE = 109;
+   public static final int ACTIVITY_RESULT_MANAGE_STORAGE = 110;
+-  public static final int ACTIVITY_RESULT_RESOLUTION_BOT = 111;
+ 
+   private static final String PACKAGE_NAME = BuildConfig.APPLICATION_ID; // AppContext.get().getPackageName();
+ 
+diff --git a/app/src/main/java/org/thunderdog/challegram/ui/MessagesController.java b/app/src/main/java/org/thunderdog/challegram/ui/MessagesController.java
+--- a/app/src/main/java/org/thunderdog/challegram/ui/MessagesController.java
++++ b/app/src/main/java/org/thunderdog/challegram/ui/MessagesController.java
+@@ -63,16 +63,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
+ import androidx.recyclerview.widget.RecyclerView;
+ import androidx.viewpager.widget.PagerAdapter;
+ 
+-import com.google.android.gms.common.api.GoogleApiClient;
+-import com.google.android.gms.common.api.PendingResult;
+-import com.google.android.gms.common.api.Status;
+-import com.google.android.gms.location.LocationListener;
+-import com.google.android.gms.location.LocationRequest;
+-import com.google.android.gms.location.LocationServices;
+-import com.google.android.gms.location.LocationSettingsRequest;
+-import com.google.android.gms.location.LocationSettingsResult;
+-import com.google.android.gms.location.LocationSettingsStatusCodes;
+-
+ import org.drinkless.tdlib.Client;
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.BaseActivity;
+@@ -4455,9 +4445,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
+         inputView.performDestroy();
+       if (wallpaperView != null)
+         wallpaperView.performDestroy();
+-      if (googleClient != null) {
+-        closeGoogleClient();
+-      }
+       if (botHelper != null) {
+         botHelper.destroy();
+       }
+@@ -7819,23 +7806,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
+     }
+   }
+ 
+-  private GoogleApiClient googleClient;
+-
+-  private void closeGoogleClient () {
+-    if (googleClient != null) {
+-      try {
+-        googleClient.disconnect();
+-      } catch (Throwable t) {
+-        Log.w("GoogleApiClient throws", t);
+-      }
+-      googleClient = null;
+-    }
+-  }
+-
+   private boolean currentShareLocationDestroyKeyboard;
+   private long currentShareLocationChatId;
+ 
+-  @SuppressWarnings("deprecation")
+   private void shareCurrentLocation (final boolean destroyKeyboard) {
+     currentShareLocationDestroyKeyboard = destroyKeyboard;
+     currentShareLocationChatId = getChatId();
+@@ -7845,47 +7818,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
+       return;
+     }
+ 
+-    try {
+-      if (googleClient == null) {
+-        GoogleApiClient.Builder b = new GoogleApiClient.Builder(context());
+-        b.addApi(LocationServices.API);
+-        googleClient = b.build();
+-        googleClient.connect();
+-      }
+-
+-      final LocationSettingsRequest.Builder builder = new LocationSettingsRequest.Builder()
+-        .addLocationRequest(LocationRequest.create())
+-        .setAlwaysShow(true);
+-      final LocationSettingsRequest request = builder.build();
+-      final PendingResult<LocationSettingsResult> result =
+-        LocationServices.SettingsApi.checkLocationSettings(googleClient, request);
+-
+-      result.setResultCallback(result1 -> {
+-        final Status status = result1.getStatus();
+-        //final LocationSettingsStates state = result.getLocationSettingsStates();
+-        switch (status.getStatusCode()) {
+-          case LocationSettingsStatusCodes.RESOLUTION_REQUIRED: {
+-            try {
+-              status.startResolutionForResult(context(), Intents.ACTIVITY_RESULT_RESOLUTION_BOT);
+-            } catch (Throwable t) {
+-              getCustomCurrentLocation(destroyKeyboard, true, false);
+-            }
+-            break;
+-          }
+-          case LocationSettingsStatusCodes.SUCCESS: {
+-            getCurrentLocation(destroyKeyboard, googleClient);
+-            break;
+-          }
+-          case LocationSettingsStatusCodes.SETTINGS_CHANGE_UNAVAILABLE:
+-          default: {
+-            getCurrentLocation(destroyKeyboard, googleClient);
+-            break;
+-          }
+-        }
+-      });
+-    } catch (Throwable t) {
+-      shareCurrentLocation(destroyKeyboard, null);
+-    }
++    shareCurrentLocationViaManager(destroyKeyboard);
+   }
+ 
+   public void sendPickedLocation (TdApi.Location location, final TdApi.MessageSendOptions sendOptions) {
+@@ -7924,77 +7857,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
+     // TODO run MediaLayout with only map available
+   }
+ 
+-  private void getCurrentLocation (final boolean destroyKeyboard, @Nullable GoogleApiClient client) {
+-    if (client != null && USE_GOOGLE_LOCATION) {
+-      getCurrentLocationViaGoogleApiClient(destroyKeyboard);
+-    } else {
+-      shareCurrentLocationViaManager(destroyKeyboard);
+-    }
+-  }
+-
+   private static final long LOCATION_MAX_WAIT_TIME = 3000L;
+-  private static final boolean USE_GOOGLE_LOCATION = true;
+   private static final boolean USE_LAST_KNOWN_LOCATION = false;
+ 
+-  @SuppressWarnings("deprecation")
+-  private void getCurrentLocationViaGoogleApiClient (final boolean destroyKeyboard) {
+-    final CancellableRunnable[] timeout = new CancellableRunnable[1];
+-    final boolean[] sent = new boolean[1];
+-    final LocationListener listener = location -> {
+-      timeout[0].cancel();
+-      if (!sent[0]) {
+-        sent[0] = true;
+-        shareCurrentLocation(destroyKeyboard, location);
+-      }
+-    };
+-    timeout[0] = new CancellableRunnable() {
+-      @Override
+-      public void act () {
+-        if (!sent[0]) {
+-          sent[0] = true;
+-          try {
+-            LocationServices.FusedLocationApi.removeLocationUpdates(googleClient, listener);
+-          } catch (Throwable t) {
+-            Log.w("Error removeLocationUpdates", t);
+-          }
+-          try {
+-            LocationServices.getFusedLocationProviderClient((Context) context())
+-              .getLastLocation()
+-              .addOnCompleteListener(task ->
+-                shareLastLocation(destroyKeyboard, task.isSuccessful() ? task.getResult() : null)
+-              );
+-          } catch (Throwable t) {
+-            Log.w("getLastLocation error", t);
+-            shareLastLocation(destroyKeyboard, null);
+-          }
+-        }
+-      }
+-    };
+-    UI.post(timeout[0], LOCATION_MAX_WAIT_TIME);
+-    try {
+-      LocationRequest request = LocationRequest.create().setPriority(LocationRequest.PRIORITY_HIGH_ACCURACY).setExpirationDuration(LOCATION_MAX_WAIT_TIME).setNumUpdates(1).setMaxWaitTime(5000L);
+-      LocationServices.FusedLocationApi.requestLocationUpdates(googleClient, request, listener);
+-    } catch (SecurityException ignored) {
+-      sent[0] = true;
+-      shareCurrentLocationViaManager(destroyKeyboard);
+-    } catch (Throwable t) {
+-      Log.w("requestLocationUpdates error", t);
+-      sent[0] = true;
+-      shareCurrentLocationViaManager(destroyKeyboard);
+-    }
+-  }
+-
+-  private void shareLastLocation (boolean destroyKeyboard, @Nullable Location location) {
+-    if (location == null && USE_LAST_KNOWN_LOCATION) {
+-      location = U.getLastKnownLocation(context(), false);
+-    }
+-    if (location != null) {
+-      shareCurrentLocation(destroyKeyboard, location);
+-    } else {
+-      getCustomCurrentLocation(destroyKeyboard, false, true);
+-    }
+-  }
+-
+   private void shareCurrentLocationViaManager (final boolean destroyKeyboard) {
+     try {
+       final LocationManager manager = (LocationManager) context().getSystemService(Context.LOCATION_SERVICE);
+@@ -10518,10 +10383,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
+       return;
+     }
+     switch (requestCode) {
+-      case Intents.ACTIVITY_RESULT_RESOLUTION_BOT: {
+-        getCurrentLocation(currentShareLocationDestroyKeyboard, googleClient);
+-        break;
+-      }
+       case Intents.ACTIVITY_RESULT_IMAGE_CAPTURE:
+       case Intents.ACTIVITY_RESULT_VIDEO_CAPTURE: {
+         File file = Intents.takeLastOutputMedia();
+diff --git a/app/src/main/java/org/thunderdog/challegram/unsorted/LocationRetriever.java b/app/src/main/java/org/thunderdog/challegram/unsorted/LocationRetriever.java
+deleted file mode 100644
+--- a/app/src/main/java/org/thunderdog/challegram/unsorted/LocationRetriever.java
++++ /dev/null
+@@ -1,48 +0,0 @@
+-package org.thunderdog.challegram.unsorted;
+-
+-import android.location.Location;
+-
+-import org.thunderdog.challegram.BaseActivity;
+-
+-import java.util.Queue;
+-import java.util.concurrent.LinkedBlockingDeque;
+-
+-import me.vkryl.core.lambda.Destroyable;
+-import me.vkryl.core.lambda.RunnableBool;
+-
+-public abstract class LocationRetriever implements Destroyable {
+-  public interface LocationCallback {
+-    void onSuccess (Location location);
+-    void onFailure ();
+-  }
+-
+-  private final Queue<LocationCallback> pendingCallbacks = new LinkedBlockingDeque<>();
+-
+-  protected final BaseActivity activity;
+-
+-  public LocationRetriever (BaseActivity activity) {
+-    this.activity = activity;
+-  }
+-
+-  public final void requestLocation (LocationCallback callback) {
+-    pendingCallbacks.offer(callback);
+-    retrieveLocation();
+-  }
+-
+-  public abstract void checkPermissions (RunnableBool runnable);
+-  protected abstract void retrieveLocation ();
+-
+-  protected final void onLocationRetrieved (Location location) {
+-    LocationCallback callback;
+-    while ((callback = pendingCallbacks.poll()) != null) {
+-      callback.onSuccess(location);
+-    }
+-  }
+-
+-  protected final void onLocationFetchFailed () {
+-    LocationCallback callback;
+-    while ((callback = pendingCallbacks.poll()) != null) {
+-      callback.onFailure();
+-    }
+-  }
+-}

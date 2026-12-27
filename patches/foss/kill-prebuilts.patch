@@ -1,0 +1,802 @@
+From: Kartatz <105828205+Kartatz@users.noreply.github.com>
+Subject: [PATCH] [TF][KILL] kill prebuilts
+
+Upstream-commit: 2abd409efcdff44272fff1b7ad31f6e9dd079c5c
+---
+diff --git a/.gitmodules b/.gitmodules
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -143,3 +143,11 @@
+ 	url = https://github.com/boostorg/regex
+ 	shallow = true
+ 	branch = master
++[submodule "td"]
++	path = td
++	url = https://github.com/tdlib/td
++[submodule "libressl"]
++	path = libressl
++	url = https://github.com/libressl/portable
++	shallow = true
++	branch = master
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -41,7 +41,7 @@ val nasm = providers.of(BinarySource::class) {
+ 
+ val validateGitSetupTask = tasks.register<ValidateGitSetupTask>("validateGitSetup") {
+   group = "Setup"
+-  description = "Ensures git modules and LFS objects are fetched correctly"
++  description = "Ensures git modules are fetched correctly"
+ 
+   mainDir.set(layout.projectDirectory.dir(".."))
+   gitmodulesFile.set(layout.projectDirectory.file("../.gitmodules"))
+@@ -51,19 +51,6 @@ val validateGitSetupTask = tasks.register<ValidateGitSetupTask>("validateGitSetu
+     Regex("""^\s*path\s*=\s*(.+)$""", RegexOption.MULTILINE)
+       .findAll(gitmodules).map { it.groupValues[1].trim() }.map { "../$it/.git" }.toList()
+   })
+-  lfsFiles.from(
+-    layout.projectDirectory.dir(
+-      "../tdlib/src/main/libs"
+-    ).asFileTree.matching {
+-      include("*/*/*/*.so")
+-    },
+-    layout.projectDirectory.dir(
+-      "../tdlib/openssl"
+-    ).asFileTree.matching {
+-      include("*/*/*/lib/libcryptox.so")
+-      include("*/*/*/lib/libsslx.so")
+-    }
+-  )
+ }
+ 
+ val generateThemes = tasks.register<GenerateThemesTask>("generateThemes") {
+@@ -478,8 +465,10 @@ android {
+     // Library versions in BuildConfig.java
+ 
+     var tdlibVersion = ""
+-    val tdlibCommit = requireFile(project.isolated.rootProject.projectDirectory.file("tdlib/version.txt").asFile).bufferedReader().readLine().take(7)
+-    val tdlibVersionFile = requireFile(project.isolated.rootProject.projectDirectory.file("tdlib/source/td/CMakeLists.txt").asFile)
++    val tdlibCommit = providers.of(GitInformationSource::class) {
++      parameters.module = layout.projectDirectory.dir("../td")
++    }.get().commitHashShort
++    val tdlibVersionFile = File(project.rootDir.absoluteFile, "td/CMakeLists.txt")
+     tdlibVersionFile.bufferedReader().use { reader ->
+       val regex = Regex("^project\\(TDLib VERSION (\\d+\\.\\d+\\.\\d+) LANGUAGES CXX C\\)$")
+       while (true) {
+@@ -531,13 +520,11 @@ android {
+       config.pullRequests.joinToString(", ") { "\"${it.author}\"" }
+     }}")
+ 
+-    // OpenSSL version
+-
+-    val openSslGit = providers.of(GitInformationSource::class) {
+-      parameters.module = layout.projectDirectory.dir("../tdlib/source/openssl")
++    val libreSslGit = providers.of(GitInformationSource::class) {
++      parameters.module = layout.projectDirectory.dir("../libressl")
+     }.get()
+-    buildConfigString("OPENSSL_COMMIT", openSslGit.commitHashShort)
+-    buildConfigString("OPENSSL_COMMIT_URL", openSslGit.commitUrl)
++    buildConfigString("LIBRESSL_COMMIT", libreSslGit.commitHashShort)
++    buildConfigString("LIBRESSL_COMMIT_URL", libreSslGit.commitUrl)
+ 
+     // WebRTC version
+ 
+@@ -939,37 +926,8 @@ android {
+           "String", "\"$baseVersionName.$baseVersionCode\"", null
+         ))
+ 
+-        var openSslVersionFull = ""
+-        var openSslReleaseDate = ""
+-        val firstAbi = variant.findAbiFilters(globalAbiFilters).first()
+-        val openSslVersionFile = requireFile(project.isolated.rootProject.projectDirectory.file("tdlib/openssl/${ndkVersion}/android-${sdkVariant.minSdk}/${firstAbi}/include/openssl/opensslv.h").asFile)
+-        openSslVersionFile.bufferedReader().use { reader ->
+-          val regex = Regex("^# define (OPENSSL_FULL_VERSION_STR|OPENSSL_RELEASE_DATE)\\s*\"([^\"]+)\"$")
+-          while (true) {
+-            val line = reader.readLine() ?: break
+-            val result = regex.find(line)
+-            if (result != null) {
+-              val varName = result.groupValues[1]
+-              val value = result.groupValues[2]
+-              when (varName) {
+-                "OPENSSL_FULL_VERSION_STR" -> openSslVersionFull = value
+-                "OPENSSL_RELEASE_DATE" -> openSslReleaseDate = value
+-                else -> error(varName)
+-              }
+-              if (openSslVersionFull.isNotEmpty() && openSslReleaseDate.isNotEmpty()) {
+-                break
+-              }
+-            }
+-          }
+-        }
+-        if (openSslVersionFull.isEmpty()) {
+-          fatal("OpenSSL not found!")
+-        }
+-        put("OPENSSL_VERSION_FULL", BuildConfigField(
+-          "String", "\"$openSslVersionFull\"", null
+-        ))
+-        put("OPENSSL_RELEASE_DATE", BuildConfigField(
+-          "String", "\"$openSslReleaseDate\"", null
++        put("LIBRESSL_VERSION", BuildConfigField(
++          "String", "\"${config.libreSslVersion}\"", null
+         ))
+       }
+ 
+diff --git a/app/jni/BuildTd.cmake b/app/jni/BuildTd.cmake
+new file mode 100644
+--- /dev/null
++++ b/app/jni/BuildTd.cmake
+@@ -0,0 +1,182 @@
++cmake_minimum_required(VERSION 3.13)
++
++project(
++	tdlib
++	VERSION 0.1
++	DESCRIPTION "..."
++	HOMEPAGE_URL "..."
++	LANGUAGES C CXX
++)
++
++set(TD_ENABLE_JNI ON)
++set(TD_BUILD_JAVA ON)
++
++set(TDLIB_SOURCE_DIRECTORY "${TGX_ROOT_DIR}/td")
++
++set(LIBRESSL_SOURCE_DIRECTORY "${TGX_ROOT_DIR}/libressl")
++set(LIBRESSL_AUTOGEN "${LIBRESSL_SOURCE_DIRECTORY}/.autogen")
++
++set(
++	TDLIB_TARGETS
++	"tdclient"
++	"tdjni"
++)
++
++set(
++	TDLIB_DEPENDENCIES
++	"crypto"
++	"ssl"
++)
++
++set(
++	ALL_TARGETS
++	${TDLIB_TARGETS}
++	${TDLIB_DEPENDENCIES}
++)
++
++set(CMAKE_POLICY_DEFAULT_CMP0069 NEW)
++set(CMAKE_POLICY_DEFAULT_CMP0048 NEW)
++set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
++
++set(CMAKE_PLATFORM_NO_VERSIONED_SONAME ON)
++
++# Gradle configures every ABI in parallel, all sharing this source tree.
++# Serialize the in-tree patching below and autogen.sh, and only write files
++# whose contents actually change, so no configure reads a half-written file.
++file(LOCK "${LIBRESSL_SOURCE_DIRECTORY}/.tgx-configure.lock")
++
++file(READ "${TGX_ROOT_DIR}/td/tdactor/CMakeLists.txt" ORIGINAL_CONTENTS)
++set(FILE_CONTENTS "${ORIGINAL_CONTENTS}")
++string(REPLACE "(example " "(f76a5d4 " FILE_CONTENTS "${FILE_CONTENTS}")
++if (NOT FILE_CONTENTS STREQUAL ORIGINAL_CONTENTS)
++	file(WRITE "${TGX_ROOT_DIR}/td/tdactor/CMakeLists.txt" "${FILE_CONTENTS}")
++endif()
++
++file(READ "${LIBRESSL_SOURCE_DIRECTORY}/tls/CMakeLists.txt" ORIGINAL_CONTENTS)
++set(FILE_CONTENTS "${ORIGINAL_CONTENTS}")
++string(REPLACE "BUILD_SHARED_LIBS" "1" FILE_CONTENTS "${FILE_CONTENTS}")
++if (NOT FILE_CONTENTS STREQUAL ORIGINAL_CONTENTS)
++	file(WRITE "${LIBRESSL_SOURCE_DIRECTORY}/tls/CMakeLists.txt" "${FILE_CONTENTS}")
++endif()
++
++file(READ "${LIBRESSL_SOURCE_DIRECTORY}/ssl/CMakeLists.txt" ORIGINAL_CONTENTS)
++set(FILE_CONTENTS "${ORIGINAL_CONTENTS}")
++string(REPLACE "BUILD_SHARED_LIBS" "1" FILE_CONTENTS "${FILE_CONTENTS}")
++string(REPLACE "add_library(ssl " "add_library(ssl SHARED " FILE_CONTENTS "${FILE_CONTENTS}")
++if (NOT FILE_CONTENTS STREQUAL ORIGINAL_CONTENTS)
++	file(WRITE "${LIBRESSL_SOURCE_DIRECTORY}/ssl/CMakeLists.txt" "${FILE_CONTENTS}")
++endif()
++
++file(READ "${LIBRESSL_SOURCE_DIRECTORY}/crypto/CMakeLists.txt" ORIGINAL_CONTENTS)
++set(FILE_CONTENTS "${ORIGINAL_CONTENTS}")
++string(REPLACE "BUILD_SHARED_LIBS" "1" FILE_CONTENTS "${FILE_CONTENTS}")
++string(REPLACE "add_library(crypto " "add_library(crypto SHARED " FILE_CONTENTS "${FILE_CONTENTS}")
++if (NOT FILE_CONTENTS STREQUAL ORIGINAL_CONTENTS)
++	file(WRITE "${LIBRESSL_SOURCE_DIRECTORY}/crypto/CMakeLists.txt" "${FILE_CONTENTS}")
++endif()
++
++file(READ "${LIBRESSL_SOURCE_DIRECTORY}/CMakeLists.txt" ORIGINAL_CONTENTS)
++set(FILE_CONTENTS "${ORIGINAL_CONTENTS}")
++string(REPLACE "BUILD_SHARED_LIBS" "1" FILE_CONTENTS "${FILE_CONTENTS}")
++string(FIND "${FILE_CONTENTS}" "set(CMAKE_C_VISIBILITY_PRESET default)" VISIBILITY_PATCHED)
++if (VISIBILITY_PATCHED EQUAL -1)
++	string(
++		REPLACE
++		"project(LibreSSL LANGUAGES C ASM)"
++		"project(LibreSSL LANGUAGES C ASM)\n\nset(CMAKE_C_VISIBILITY_PRESET default)\nset(CMAKE_CXX_VISIBILITY_PRESET default)\nset(CMAKE_VISIBILITY_INLINES_HIDDEN OFF)"
++		FILE_CONTENTS
++		"${FILE_CONTENTS}"
++	)
++endif()
++if (NOT FILE_CONTENTS STREQUAL ORIGINAL_CONTENTS)
++	file(WRITE "${LIBRESSL_SOURCE_DIRECTORY}/CMakeLists.txt" "${FILE_CONTENTS}")
++endif()
++
++set(OPENSSL_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/include")
++
++set(OPENSSL_CRYPTO_LIBRARY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/${CMAKE_SHARED_LIBRARY_PREFIX}cryptox${CMAKE_SHARED_LIBRARY_SUFFIX}")
++set(OPENSSL_SSL_LIBRARY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/${CMAKE_SHARED_LIBRARY_PREFIX}sslx${CMAKE_SHARED_LIBRARY_SUFFIX}")
++
++file(WRITE "${OPENSSL_SSL_LIBRARY}" "")
++file(WRITE "${OPENSSL_CRYPTO_LIBRARY}" "")
++
++set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM ONLY)
++
++if (NOT EXISTS "${LIBRESSL_AUTOGEN}")
++	message("-- Generating LibreSSL files")
++	
++	execute_process(
++		COMMAND "${LIBRESSL_SOURCE_DIRECTORY}/autogen.sh"
++		COMMAND_ERROR_IS_FATAL ANY
++		WORKING_DIRECTORY "${LIBRESSL_SOURCE_DIRECTORY}"
++	)
++	
++	file(WRITE "${LIBRESSL_AUTOGEN}" "")
++endif()
++
++file(LOCK "${LIBRESSL_SOURCE_DIRECTORY}/.tgx-configure.lock" RELEASE)
++
++add_subdirectory("${LIBRESSL_SOURCE_DIRECTORY}" libressl EXCLUDE_FROM_ALL)
++
++set_target_properties(
++	ssl
++	PROPERTIES
++	OUTPUT_NAME "sslx"
++)
++
++set_target_properties(
++	crypto
++	PROPERTIES
++	OUTPUT_NAME "cryptox"
++)
++
++set_target_properties(
++	crypto_obj ssl_obj compat_obj bs_obj tls_obj tls_compat_obj
++	PROPERTIES
++	C_VISIBILITY_PRESET default
++	CXX_VISIBILITY_PRESET default
++	VISIBILITY_INLINES_HIDDEN OFF
++)
++
++set(CMAKE_C_VISIBILITY_PRESET default)
++set(CMAKE_CXX_VISIBILITY_PRESET default)
++set(CMAKE_VISIBILITY_INLINES_HIDDEN OFF)
++
++set(TD_SAVED_FIND_ROOT_PATH_MODE_PROGRAM "${CMAKE_FIND_ROOT_PATH_MODE_PROGRAM}")
++set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
++
++add_subdirectory("${TDLIB_SOURCE_DIRECTORY}" tdlib EXCLUDE_FROM_ALL)
++
++set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM "${TD_SAVED_FIND_ROOT_PATH_MODE_PROGRAM}")
++
++file(REMOVE "${OPENSSL_SSL_LIBRARY}")
++file(REMOVE "${OPENSSL_CRYPTO_LIBRARY}")
++
++foreach(dependency ${TDLIB_DEPENDENCIES})
++	add_custom_command(
++		OUTPUT "${dependency}"
++		COMMAND "${CMAKE_COMMAND}" --build ./ --target "${dependency}"
++	)
++	
++	add_custom_target(
++		"ensure_${dependency}" ALL DEPENDS "${dependency}"
++	)
++endforeach()
++
++foreach(target ${TDLIB_TARGETS})
++	foreach(dependency ${TDLIB_DEPENDENCIES})
++		add_dependencies(
++			${target}
++			"ensure_${dependency}"
++		)
++	endforeach()
++endforeach()
++
++foreach(target ${ALL_TARGETS})
++	install(
++		TARGETS ${target}
++		RUNTIME DESTINATION bin
++		LIBRARY DESTINATION lib
++	)
++endforeach()
++
+diff --git a/app/jni/CMakeLists.txt b/app/jni/CMakeLists.txt
+--- a/app/jni/CMakeLists.txt
++++ b/app/jni/CMakeLists.txt
+@@ -23,7 +23,6 @@ include("${CMAKE_HOME_DIRECTORY}/cmake/Join.cmake")
+ # == Dirs ==
+ 
+ set(THIRDPARTY_DIR "${PROJECT_SOURCE_DIR}/third_party")
+-set(TDLIB_DIR "${TGX_ROOT_DIR}/tdlib")
+ set(UTILS_DIR "${THIRDPARTY_DIR}/jni-utils")
+ 
+ if(ANDROID_MIN_SDK_VERSION GREATER_EQUAL 21)
+@@ -94,30 +93,8 @@ endif()
+ 
+ # == Libraries ==
+ 
+-# tdjni
+-
+-add_library(crypto SHARED IMPORTED)
+-set_target_properties(crypto PROPERTIES IMPORTED_LOCATION
+-  ${TDLIB_DIR}/openssl/${ANDROID_NDK_REVISION}/${ANDROID_PLATFORM}/${ANDROID_ABI}/lib/libcryptox.so
+-)
+-add_library(ssl SHARED IMPORTED)
+-set_target_properties(ssl PROPERTIES IMPORTED_LOCATION
+-  ${TDLIB_DIR}/openssl/${ANDROID_NDK_REVISION}/${ANDROID_PLATFORM}/${ANDROID_ABI}/lib/libsslx.so
+-)
+-if(${CMAKE_VERSION} VERSION_GREATER_EQUAL "3.11.0")
+-  target_include_directories(crypto INTERFACE
+-    ${TDLIB_DIR}/openssl/${ANDROID_NDK_REVISION}/${ANDROID_PLATFORM}/${ANDROID_ABI}/include
+-  )
+-  target_include_directories(ssl INTERFACE
+-    ${TDLIB_DIR}/openssl/${ANDROID_NDK_REVISION}/${ANDROID_PLATFORM}/${ANDROID_ABI}/include
+-  )
+-endif()
+-
+-add_library(tdjni SHARED IMPORTED)
+-set_target_properties(tdjni PROPERTIES IMPORTED_LOCATION
+-  ${TDLIB_DIR}/src/main/libs/${ANDROID_NDK_REVISION}/${ANDROID_PLATFORM}/${ANDROID_ABI}/libtdjni.so
+-)
+-target_link_libraries(tdjni INTERFACE crypto ssl)
++# tdjni (built from source via submodules/tdlib + submodules/libressl)
++include("${PROJECT_SOURCE_DIR}/BuildTd.cmake")
+ 
+ # opus
+ include("${PROJECT_SOURCE_DIR}/BuildOpus.cmake")
+diff --git a/app/jni/tgvoip/third_party/webrtc-patches/0001-Use-SSL_CIPHER_get_name-for-LibreSSL.patch b/app/jni/tgvoip/third_party/webrtc-patches/0001-Use-SSL_CIPHER_get_name-for-LibreSSL.patch
+new file mode 100644
+--- /dev/null
++++ b/app/jni/tgvoip/third_party/webrtc-patches/0001-Use-SSL_CIPHER_get_name-for-LibreSSL.patch
+@@ -0,0 +1,16 @@
++diff --git a/rtc_base/openssl_stream_adapter.cc b/rtc_base/openssl_stream_adapter.cc
++index 57effb34f3..d77b34d13f 100644
++--- a/rtc_base/openssl_stream_adapter.cc
+++++ b/rtc_base/openssl_stream_adapter.cc
++@@ -382,7 +382,11 @@ std::optional<absl::string_view> OpenSSLStreamAdapter::GetTlsCipherSuiteName()
++   }
++ 
++   const SSL_CIPHER* current_cipher = SSL_get_current_cipher(ssl_);
+++#ifdef LIBRESSL_VERSION_NUMBER
+++  return SSL_CIPHER_get_name(current_cipher);
+++#else
++   return SSL_CIPHER_standard_name(current_cipher);
+++#endif
++ }
++ 
++ bool OpenSSLStreamAdapter::GetSslCipherSuite(int* cipher_suite) const {
+diff --git a/app/src/main/java/org/thunderdog/challegram/ui/SettingsController.java b/app/src/main/java/org/thunderdog/challegram/ui/SettingsController.java
+--- a/app/src/main/java/org/thunderdog/challegram/ui/SettingsController.java
++++ b/app/src/main/java/org/thunderdog/challegram/ui/SettingsController.java
+@@ -1195,10 +1195,10 @@ public class SettingsController extends ViewController<Void> implements
+     SourceCodeType.WEBRTC,
+     SourceCodeType.FFMPEG,
+     SourceCodeType.WEBP,
+-    SourceCodeType.OPENSSL
++    SourceCodeType.LIBRESSL
+   })
+   private @interface SourceCodeType {
+-    int TELEGRAM_X = 0, TDLIB = 1, TGCALLS = 2, WEBRTC = 3, FFMPEG = 4, WEBP = 5, OPENSSL = 6;
++    int TELEGRAM_X = 0, TDLIB = 1, TGCALLS = 2, WEBRTC = 3, FFMPEG = 4, WEBP = 5, LIBRESSL = 6;
+   }
+ 
+   private void viewSourceCode (@SourceCodeType int sourceCodeType) {
+@@ -1226,8 +1226,8 @@ public class SettingsController extends ViewController<Void> implements
+       case SourceCodeType.WEBP:
+         url = BuildConfig.WEBP_COMMIT_URL;
+         break;
+-      case SourceCodeType.OPENSSL:
+-        url = BuildConfig.OPENSSL_COMMIT_URL;
++      case SourceCodeType.LIBRESSL:
++        url = BuildConfig.LIBRESSL_COMMIT_URL;
+         break;
+       default:
+         throw new IllegalArgumentException(Integer.toString(sourceCodeType));
+@@ -1285,7 +1285,7 @@ public class SettingsController extends ViewController<Void> implements
+       PullRequest specificPullRequest = (PullRequest) ((ListItem) v.getTag()).getData();
+       if (specificPullRequest != null) {
+         tdlib.ui().openUrl(this, specificPullRequest.getCommitUrl(), new TdlibUi.UrlOpenParameters().disableInstantView());
+-      } else if (!appBuildInfo.getPullRequests().isEmpty() || appBuildInfo.getTdlibCommitFull() != null) {
++      } else {
+         Options.Builder b = new Options.Builder();
+         SpannableStringBuilder hint = new SpannableStringBuilder(Lang.getMarkdownString(this, R.string.OpenSourceGuide));
+         if (!appBuildInfo.getPullRequests().isEmpty()) {
+@@ -1294,10 +1294,10 @@ public class SettingsController extends ViewController<Void> implements
+         }
+         b.info(hint);
+         b.item(new OptionItem(R.id.btn_sourceCode, Lang.getCharSequence(R.string.format_commit, BuildConfig.PROJECT_NAME, appBuildInfo.getCommit()), OptionColor.NORMAL, R.drawable.baseline_logo_telegram_24));
+-        if (appBuildInfo.getTdlibCommitFull() != null) {
++        if (Td.tdlibCommitHashFull() != null) {
+           b.item(new OptionItem(R.id.btn_tdlib, Lang.getCharSequence(R.string.format_commit, "TDLib " + Td.tdlibVersion(), Td.tdlibCommitHash()), OptionColor.NORMAL, R.drawable.baseline_tdlib_24));
+         }
+-        b.item(new OptionItem(R.id.btn_openssl, Lang.getCharSequence(R.string.format_commit, "OpenSSL " + BuildConfig.OPENSSL_VERSION_FULL, BuildConfig.OPENSSL_COMMIT), OptionColor.NORMAL, R.drawable.baseline_lock_24));
++        b.item(new OptionItem(R.id.btn_openssl, Lang.getCharSequence(R.string.format_commit, "LibreSSL " + BuildConfig.LIBRESSL_VERSION, BuildConfig.LIBRESSL_COMMIT), OptionColor.NORMAL, R.drawable.baseline_lock_24));
+         b.item(new OptionItem(R.id.btn_tgcalls, Lang.getCharSequence(R.string.format_commit, "tgcalls", BuildConfig.TGCALLS_COMMIT), OptionColor.NORMAL, R.drawable.baseline_phone_in_talk_24));
+         b.item(new OptionItem(R.id.btn_webrtc, Lang.getCharSequence(R.string.format_commit, "WebRTC", BuildConfig.WEBRTC_COMMIT), OptionColor.NORMAL, R.drawable.baseline_webrtc_24));
+         b.item(new OptionItem(
+@@ -1332,7 +1332,7 @@ public class SettingsController extends ViewController<Void> implements
+           } else if (id == R.id.btn_tdlib) {
+             viewSourceCode(SourceCodeType.TDLIB);
+           } else if (id == R.id.btn_openssl) {
+-            viewSourceCode(SourceCodeType.OPENSSL);
++            viewSourceCode(SourceCodeType.LIBRESSL);
+           } else if (id == R.id.btn_webrtc) {
+             viewSourceCode(SourceCodeType.WEBRTC);
+           } else if (id == R.id.btn_ffmpeg) {
+diff --git a/app/src/preMarshmallow/kotlin/tgx/flavor/NLoader.kt b/app/src/preMarshmallow/kotlin/tgx/flavor/NLoader.kt
+--- a/app/src/preMarshmallow/kotlin/tgx/flavor/NLoader.kt
++++ b/app/src/preMarshmallow/kotlin/tgx/flavor/NLoader.kt
+@@ -52,8 +52,8 @@ fun loadLibraries() {
+     if (BuildConfig.SHARED_STL) {
+       loadLibrary(reLinker, "c++_shared", BuildConfig.NDK_VERSION)
+     }
+-    loadLibrary(reLinker, "cryptox", BuildConfig.OPENSSL_VERSION_FULL)
+-    loadLibrary(reLinker, "sslx", BuildConfig.OPENSSL_VERSION_FULL)
++    loadLibrary(reLinker, "cryptox", BuildConfig.LIBRESSL_VERSION)
++    loadLibrary(reLinker, "sslx", BuildConfig.LIBRESSL_VERSION)
+     loadLibrary(reLinker, "tdjni", BuildConfig.TDLIB_VERSION)
+     loadLibrary(reLinker, "leveldbjni", BuildConfig.LEVELDB_VERSION)
+     if (BuildConfig.CALLS_AVAILABLE) {
+diff --git a/buildSrc/src/main/kotlin/Config.kt b/buildSrc/src/main/kotlin/Config.kt
+--- a/buildSrc/src/main/kotlin/Config.kt
++++ b/buildSrc/src/main/kotlin/Config.kt
+@@ -97,6 +97,7 @@ data class ApplicationConfig(
+ 
+   val nativeLibraryVersion: String,
+   val leveldbVersion: String,
++  val libreSslVersion: String,
+   val emojiVersion: Int,
+ 
+   val telegramApiId: Int,
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+@@ -124,6 +124,8 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+         version.getProperty("version.jni"),
+       leveldbVersion =
+         version.getProperty("version.leveldb"),
++      libreSslVersion =
++        version.getOrThrow("version.libressl"),
+       emojiVersion =
+         version.getIntOrThrow("version.emoji"),
+       creationDateMillis =
+diff --git a/libressl b/libressl
+new file mode 160000
+--- /dev/null
++++ b/libressl
+@@ -0,0 +1 @@
++Subproject commit 27dc31af2bb10d60e7b5312d0c2541d47d3ce6aa
+diff --git a/scripts/private/build-td-impl.sh b/scripts/private/build-td-impl.sh
+new file mode 100755
+--- /dev/null
++++ b/scripts/private/build-td-impl.sh
+@@ -0,0 +1,69 @@
++#!/bin/bash
++set -e
++
++ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
++TD_DIR="$ROOT/td"
++BUILD_DIR="$TD_DIR/prebuild"
++
++if [ ! -d "$TD_DIR/td/generate" ]; then
++  echo -e "${STYLE_ERROR}Failed! td submodule not checked out at $TD_DIR${STYLE_END}"
++  echo -e "${STYLE_ERROR}Try: git submodule update --init td${STYLE_END}"
++  exit 1
++fi
++
++test "$CPU_COUNT" || CPU_COUNT="$(nproc --all 2>/dev/null || echo 4)"
++
++# Prerequisites: cmake and a JDK (find_package(JNI)/find_package(Java) in the
++# patched CMakeLists.txt), gperf (tdutils MIME generation during
++# prepare_cross_compiling), and OpenSSL/zlib dev (so CMake doesn't return early
++# and the TD_BUILD_JAVA block at the end of the file defining the targets).
++if ! command -v cmake >/dev/null 2>&1; then
++  echo -e "${STYLE_ERROR}Failed! cmake not found on PATH.${STYLE_END}"
++  exit 1
++fi
++if ! command -v gperf >/dev/null 2>&1; then
++  echo -e "${STYLE_ERROR}Failed! gperf not found on PATH (required by tdutils MIME generation).${STYLE_END}"
++  echo -e "${STYLE_ERROR}Install it, e.g. 'apt-get install gperf'${STYLE_END}"
++  exit 1
++fi
++if [ -z "$JAVA_HOME" ]; then
++  if command -v javac >/dev/null 2>&1; then
++    JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
++  else
++    echo -e "${STYLE_ERROR}Failed! No JDK found: JAVA_HOME unset and javac not on PATH.${STYLE_END}"
++    exit 1
++  fi
++fi
++export JAVA_HOME
++export PATH="$JAVA_HOME/bin:$PATH"
++
++if command -v pkg-config >/dev/null 2>&1; then
++  if ! pkg-config --exists openssl; then
++    echo -e "${STYLE_ERROR}Failed! OpenSSL dev files not found by pkg-config (CMake requires OpenSSL to reach the Java targets).${STYLE_END}"
++    echo -e "${STYLE_ERROR}Install them, e.g. 'apt-get install libssl-dev'${STYLE_END}"
++    exit 1
++  fi
++  if ! pkg-config --exists zlib; then
++    echo -e "${STYLE_ERROR}Failed! zlib dev files not found by pkg-config (CMake requires zlib to reach the Java targets).${STYLE_END}"
++    echo -e "${STYLE_ERROR}Install them, e.g. 'apt-get install zlib1g-dev'${STYLE_END}"
++    exit 1
++  fi
++fi
++
++echo -e "${STYLE_INFO}- td prebuild: configuring host build for Java TDLib API generation${STYLE_END}"
++
++rm -rf "$BUILD_DIR"
++mkdir -p "$BUILD_DIR"
++
++cmake -S "$TD_DIR" -B "$BUILD_DIR" \
++  -DCMAKE_BUILD_TYPE=Release \
++  -DTD_BUILD_JAVA=ON \
++  -DTD_ENABLE_JNI=ON
++
++echo -e "${STYLE_INFO}- td prebuild: building host generators (prepare_cross_compiling)${STYLE_END}"
++cmake --build "$BUILD_DIR" --target prepare_cross_compiling --parallel "$CPU_COUNT"
++
++echo -e "${STYLE_INFO}- td prebuild: generating Java TDLib API sources (td_generate_java_api_files)${STYLE_END}"
++cmake --build "$BUILD_DIR" --target td_generate_java_api_files --parallel "$CPU_COUNT"
++
++echo -e "${STYLE_INFO}- td prebuild done! Generated sources in $TD_DIR/example/java/org/drinkless/tdlib/${STYLE_END}"
+diff --git a/scripts/private/patch-td-impl.sh b/scripts/private/patch-td-impl.sh
+new file mode 100755
+--- /dev/null
++++ b/scripts/private/patch-td-impl.sh
+@@ -0,0 +1,36 @@
++#!/bin/bash
++set -e
++
++ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
++
++apply_patch() {
++  local dir="$1"
++  local input="$2"
++
++  if [ ! -d "$dir" ]; then
++    echo "Skipping $(basename "$input") (target directory not found: $dir)"
++    return 0
++  fi
++
++  if patch \
++      --directory="$dir" \
++      --strip=1 \
++      --forward \
++      --dry-run \
++      --input="$input" >/dev/null 2>&1; then
++    echo "Applying $(basename "$input")"
++    patch \
++        --directory="$dir" \
++        --strip=1 \
++        --forward \
++        --input="$input"
++  else
++    echo "Skipping $(basename "$input") (already applied or not applicable)"
++  fi
++}
++
++apply_patch \
++    "${ROOT}/td" \
++    "${ROOT}/td-patches/0001-Add-TD_BUILD_JAVA-and-TD_JSON_JAVA-options.patch"
++
++echo "td patches applied successfully!"
+diff --git a/scripts/private/patch-webrtc-impl.sh b/scripts/private/patch-webrtc-impl.sh
+new file mode 100755
+--- /dev/null
++++ b/scripts/private/patch-webrtc-impl.sh
+@@ -0,0 +1,36 @@
++#!/bin/bash
++set -e
++
++ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
++
++apply_patch() {
++  local dir="$1"
++  local input="$2"
++
++  if [ ! -d "$dir" ]; then
++    echo "Skipping $(basename "$input") (target directory not found: $dir)"
++    return 0
++  fi
++
++  if patch \
++      --directory="$dir" \
++      --strip=1 \
++      --forward \
++      --dry-run \
++      --input="$input" >/dev/null 2>&1; then
++    echo "Applying $(basename "$input")"
++    patch \
++        --directory="$dir" \
++        --strip=1 \
++        --forward \
++        --input="$input"
++  else
++    echo "Skipping $(basename "$input") (already applied or not applicable)"
++  fi
++}
++
++apply_patch \
++    "${ROOT}/app/jni/tgvoip/third_party/webrtc" \
++    "${ROOT}/app/jni/tgvoip/third_party/webrtc-patches/0001-Use-SSL_CIPHER_get_name-for-LibreSSL.patch"
++
++echo "webrtc patches applied successfully!"
+diff --git a/scripts/setup.sh b/scripts/setup.sh
+--- a/scripts/setup.sh
++++ b/scripts/setup.sh
+@@ -14,6 +14,17 @@ if [[ -f local.properties ]]; then
+   echo -e "${STYLE_INFO}local.properties already exists.${STYLE_END}"
+ fi
+ 
++# == Setup thirdparty libraries ==
++
++# Patch td submodule: add TD_BUILD_JAVA / TD_JSON_JAVA options and Java JNI example build
++patch-td-impl.sh
++
++# Patch webrtc: use SSL_CIPHER_get_name, as LibreSSL lacks SSL_CIPHER_standard_name
++patch-webrtc-impl.sh
++
++# Prebuild td: generate Java TDLib API sources (host build via TD_BUILD_JAVA)
++build-td-impl.sh
++
+ # == Copy local.properties ===
+ 
+ if [[ ! -f local.properties ]]; then
+diff --git a/td b/td
+new file mode 160000
+--- /dev/null
++++ b/td
+@@ -0,0 +1 @@
++Subproject commit ba53e6aefe05047ca11c476bfad519c5d580e7d5
+diff --git a/td-patches/0001-Add-TD_BUILD_JAVA-and-TD_JSON_JAVA-options.patch b/td-patches/0001-Add-TD_BUILD_JAVA-and-TD_JSON_JAVA-options.patch
+new file mode 100644
+--- /dev/null
++++ b/td-patches/0001-Add-TD_BUILD_JAVA-and-TD_JSON_JAVA-options.patch
+@@ -0,0 +1,126 @@
++diff --git a/CMakeLists.txt b/CMakeLists.txt
++index 09e194a9d..62eebcbba 100644
++--- a/CMakeLists.txt
+++++ b/CMakeLists.txt
++@@ -29,6 +29,8 @@ option(TD_INSTALL_STATIC_LIBRARIES "Enable installation of static libraries." ON
++ option(TD_INSTALL_SHARED_LIBRARIES "Enable installation of shared libraries." ON)
++ option(TD_ENABLE_JNI "Use \"ON\" to enable JNI-compatible TDLib API.")
++ option(TD_ENABLE_DOTNET "Use \"ON\" or \"CX\" to enable generation of C++/CLI or C++/CX TDLib API bindings respectively.")
+++option(TD_BUILD_JAVA "Use \"ON\" to build Java JNI example (tdjni shared library, TdApi.java and Java example). Implies TD_ENABLE_JNI=ON.")
+++option(TD_JSON_JAVA "Use \"ON\" to build Java wrapper for JSON API instead of the full API. Used only when TD_BUILD_JAVA is ON.")
++ if (NOT CMAKE_CROSSCOMPILING)
++   option(TD_GENERATE_SOURCE_FILES "Use \"ON\" to just generate TDLib source files.")
++ endif()
++@@ -1597,3 +1599,112 @@ install(FILES "TdConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/TdConfigVersion.cmak
++ 
++ # Add SOVERSION to shared libraries
++ set_property(TARGET tdjson PROPERTY SOVERSION "${TDLib_VERSION}")
+++
+++# Java JNI example, integrated from example/java/CMakeLists.txt
+++if (TD_BUILD_JAVA)
+++  if (NOT TD_ENABLE_JNI)
+++    message(FATAL_ERROR "TD_BUILD_JAVA=ON requires TD_ENABLE_JNI=ON")
+++  endif()
+++
+++  if (NOT ANDROID)
+++    if (NOT JNI_FOUND)
+++      find_package(JNI REQUIRED COMPONENTS JVM)
+++    endif()
+++    message(STATUS "Found JNI: ${JNI_INCLUDE_DIRS} ${JNI_LIBRARIES}")
+++  endif()
+++
+++  if (NOT ANDROID)
+++    if (NOT Java_FOUND)
+++      find_package(Java REQUIRED)
+++    endif()
+++    message(STATUS "Found Java: ${Java_JAVAC_EXECUTABLE} ${Java_JAVADOC_EXECUTABLE}")
+++  endif()
+++
+++  set(TD_API_JAVA_PACKAGE "org/drinkless/tdlib")
+++  set(TD_JAVA_EXAMPLE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/example/java)
+++  set(JAVA_SOURCE_PATH "${TD_JAVA_EXAMPLE_DIR}/${TD_API_JAVA_PACKAGE}")
+++
+++  set(TD_API_JAVA_TLO_PATH ${CMAKE_CURRENT_SOURCE_DIR}/td/generate/auto/tlo/td_api.tlo)
+++  set(TD_API_JAVA_TL_PATH ${CMAKE_CURRENT_SOURCE_DIR}/td/generate/scheme/td_api.tl)
+++  set(JAVADOC_TL_DOCUMENTATION_GENERATOR_PATH ${CMAKE_CURRENT_SOURCE_DIR}/td/generate/JavadocTlDocumentationGenerator.php)
+++
+++  set(GENERATE_JAVA_API_CMD td_generate_java_api TdApi "${TD_API_JAVA_TLO_PATH}" "${TD_JAVA_EXAMPLE_DIR}" "${TD_API_JAVA_PACKAGE}")
+++  if (PHP_EXECUTABLE)
+++    set(GENERATE_JAVA_API_CMD ${GENERATE_JAVA_API_CMD} && ${PHP_EXECUTABLE} "${JAVADOC_TL_DOCUMENTATION_GENERATOR_PATH}" "${TD_API_JAVA_TL_PATH}" "${JAVA_SOURCE_PATH}/TdApi.java")
+++  endif()
+++
+++  if (NOT ANDROID)
+++    if (TD_JSON_JAVA)
+++      add_custom_target(td_generate_java_api_files
+++        COMMAND cmake -E echo ""
+++        COMMENT "Skip generation of Java TDLib API source files"
+++      )
+++
+++      set(JAVA_EXAMPLE_FILES "${JAVA_SOURCE_PATH}/example/JsonExample.java")
+++      set(JAVA_SOURCE_FILES "${JAVA_SOURCE_PATH}/JsonClient.java")
+++    else()
+++      add_custom_target(td_generate_java_api_files
+++        COMMAND ${GENERATE_JAVA_API_CMD}
+++        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/td/generate/auto
+++        COMMENT "Generating Java TDLib API source files"
+++        DEPENDS td_generate_java_api tl_generate_tlo ${TD_API_JAVA_TL_PATH} ${JAVADOC_TL_DOCUMENTATION_GENERATOR_PATH}
+++      )
+++
+++      set(JAVA_EXAMPLE_FILES "${JAVA_SOURCE_PATH}/example/Example.java")
+++      set(JAVA_SOURCE_FILES "${JAVA_SOURCE_PATH}/Client.java" "${JAVA_SOURCE_PATH}/TdApi.java")
+++    endif()
+++
+++    if (CMAKE_VERSION VERSION_LESS "3.17")
+++      set(CMAKE_RM_COMMAND remove_directory)
+++    else()
+++      set(CMAKE_RM_COMMAND rm -rf --)
+++    endif()
+++
+++    get_filename_component(JAVA_OUTPUT_DIRECTORY ${CMAKE_INSTALL_PREFIX}/bin REALPATH BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+++    file(MAKE_DIRECTORY ${JAVA_OUTPUT_DIRECTORY})
+++    add_custom_target(build_java
+++      COMMAND ${CMAKE_COMMAND} -E ${CMAKE_RM_COMMAND} "${JAVA_OUTPUT_DIRECTORY}/${TD_API_JAVA_PACKAGE}"
+++      COMMAND ${Java_JAVAC_EXECUTABLE} -encoding UTF-8 -d "${JAVA_OUTPUT_DIRECTORY}" ${JAVA_EXAMPLE_FILES} ${JAVA_SOURCE_FILES}
+++      COMMENT "Building Java code"
+++      DEPENDS td_generate_java_api_files
+++    )
+++
+++    add_custom_target(generate_javadoc
+++      COMMAND ${CMAKE_COMMAND} -E ${CMAKE_RM_COMMAND} "${JAVA_OUTPUT_DIRECTORY}/../docs"
+++      COMMAND ${Java_JAVADOC_EXECUTABLE} -encoding UTF-8 -charset UTF-8 -d "${JAVA_OUTPUT_DIRECTORY}/../docs" ${JAVA_SOURCE_FILES}
+++      COMMENT "Generating Javadoc documentation"
+++      DEPENDS td_generate_java_api_files
+++    )
+++  endif()
+++
+++  # Building shared library
+++  add_library(tdjni SHARED
+++    ${TD_JAVA_EXAMPLE_DIR}/td_jni.cpp
+++  )
+++  if (NOT ANDROID)
+++    target_include_directories(tdjni SYSTEM PRIVATE ${JAVA_INCLUDE_PATH} ${JAVA_INCLUDE_PATH2})
+++    target_link_libraries(tdjni PRIVATE ${JAVA_JVM_LIBRARY})
+++  endif()
+++  target_compile_definitions(tdjni PRIVATE PACKAGE_NAME="${TD_API_JAVA_PACKAGE}")
+++
+++  if (TD_JSON_JAVA)
+++    target_link_libraries(tdjni PRIVATE Td::TdJsonStatic)
+++    target_compile_definitions(tdjni PRIVATE TD_JSON_JAVA=1)
+++    set_target_properties(tdjni PROPERTIES OUTPUT_NAME "tdjsonjava")
+++  else()
+++    target_link_libraries(tdjni PRIVATE Td::TdStatic)
+++  endif()
+++
+++  if (NOT ANDROID)
+++    add_dependencies(tdjni td_generate_java_api_files build_java generate_javadoc)
+++  endif()
+++
+++  install(TARGETS tdjni
+++    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}"
+++    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+++  )
+++  if (MSVC AND VCPKG_TOOLCHAIN)
+++    install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/example/java/$<CONFIG>/" DESTINATION "${CMAKE_INSTALL_BINDIR}" FILES_MATCHING PATTERN "*.dll" PATTERN "*.pdb")
+++  endif()
+++endif()
+++
+diff --git a/version.properties b/version.properties
+--- a/version.properties
++++ b/version.properties
+@@ -8,6 +8,8 @@ version.creation=873642600564
+ version.jni=240.0.0
+ # LevelDB (/vkryl/leveldb)
+ version.leveldb=6.0.0
++# LibreSSL (/libressl)
++version.libressl=4.4.1
+ # Emoji (/app/src/main/assets/emoji)
+ version.emoji=6
+ # Flavors

@@ -1,0 +1,496 @@
+From: Kartatz <105828205+Kartatz@users.noreply.github.com>
+Subject: [PATCH] [TF][KILL] kill Huawei HMS push support
+
+Upstream-commit: 724e8781578d3fb2966d7da9bc10bf58e4dd4a35
+---
+diff --git a/app/agconnect-services.json b/app/agconnect-services.json
+deleted file mode 100644
+--- a/app/agconnect-services.json
++++ /dev/null
+@@ -1,96 +0,0 @@
+-{
+-  "agcgw" : {
+-    "url" : "connect-dre.dbankcloud.cn",
+-    "backurl" : "connect-dre.hispace.hicloud.com",
+-    "websocketurl" : "connect-ws-dre.hispace.dbankcloud.cn",
+-    "websocketbackurl" : "connect-ws-dre.hispace.dbankcloud.com"
+-  },
+-  "agcgw_all" : {
+-    "SG" : "connect-dra.dbankcloud.cn",
+-    "SG_back" : "connect-dra.hispace.hicloud.com",
+-    "CN" : "connect-drcn.dbankcloud.cn",
+-    "CN_back" : "connect-drcn.hispace.hicloud.com",
+-    "RU" : "connect-drru.hispace.dbankcloud.ru",
+-    "RU_back" : "connect-drru.hispace.dbankcloud.cn",
+-    "DE" : "connect-dre.dbankcloud.cn",
+-    "DE_back" : "connect-dre.hispace.hicloud.com"
+-  },
+-  "websocketgw_all" : {
+-    "SG" : "connect-ws-dra.hispace.dbankcloud.cn",
+-    "SG_back" : "connect-ws-dra.hispace.dbankcloud.com",
+-    "CN" : "connect-ws-drcn.hispace.dbankcloud.cn",
+-    "CN_back" : "connect-ws-drcn.hispace.dbankcloud.com",
+-    "RU" : "connect-ws-drru.hispace.dbankcloud.ru",
+-    "RU_back" : "connect-ws-drru.hispace.dbankcloud.cn",
+-    "DE" : "connect-ws-dre.hispace.dbankcloud.cn",
+-    "DE_back" : "connect-ws-dre.hispace.dbankcloud.com"
+-  },
+-  "client" : {
+-    "cp_id" : "890971000000000430",
+-    "product_id" : "9105385871708486477",
+-    "client_id" : "302165282904867840",
+-    "client_secret" : "0D3FF684AF7E3F3BB1180C3492C35548EF146643342FF792CCAC03A6CD5C25B7",
+-    "project_id" : "9105385871708486477",
+-    "app_id" : "101754199",
+-    "api_key" : "DgEDAJ2fXpaebqOQWzf3nRYQuF0u9obUw+KffFVFQFwM2dROO1Kmhd/8B2PkMRQKslxdzWdVVc+UcIw/VpTzznY5imzxK5aJ/8fa8Q==",
+-    "package_name" : "org.thunderdog.challegram"
+-  },
+-  "oauth_client" : {
+-    "client_id" : "101754199",
+-    "client_type" : 1
+-  },
+-  "app_info" : {
+-    "app_id" : "101754199",
+-    "package_name" : "org.thunderdog.challegram"
+-  },
+-  "service" : {
+-    "analytics" : {
+-      "collector_url" : "datacollector-dre.dt.hicloud.com,datacollector-dre.dt.dbankcloud.cn",
+-      "collector_url_cn" : "datacollector-drcn.dt.hicloud.com,datacollector-drcn.dt.dbankcloud.cn",
+-      "collector_url_de" : "datacollector-dre.dt.hicloud.com,datacollector-dre.dt.dbankcloud.cn",
+-      "collector_url_ru" : "datacollector-drru.dt.dbankcloud.ru,datacollector-drru.dt.hicloud.com",
+-      "collector_url_sg" : "datacollector-dra.dt.hicloud.com,datacollector-dra.dt.dbankcloud.cn",
+-      "resource_id" : "p1",
+-      "channel_id" : ""
+-    },
+-    "ml" : {
+-      "mlservice_url" : "ml-api-dre.ai.dbankcloud.com,ml-api-dre.ai.dbankcloud.cn"
+-    },
+-    "cloudstorage" : {
+-      "storage_url" : "https://agc-storage-drcn.platform.dbankcloud.cn",
+-      "storage_url_ru" : "https://agc-storage-drru.cloud.huawei.ru",
+-      "storage_url_sg" : "https://ops-dra.agcstorage.link",
+-      "storage_url_de" : "https://ops-dre.agcstorage.link",
+-      "storage_url_cn" : "https://agc-storage-drcn.platform.dbankcloud.cn",
+-      "storage_url_ru_back" : "https://agc-storage-drru.cloud.huawei.ru",
+-      "storage_url_sg_back" : "https://agc-storage-dra.cloud.huawei.asia",
+-      "storage_url_de_back" : "https://agc-storage-dre.cloud.huawei.eu",
+-      "storage_url_cn_back" : "https://agc-storage-drcn.cloud.huawei.com.cn"
+-    },
+-    "search" : {
+-      "url" : "https://search-dre.cloud.huawei.com"
+-    },
+-    "edukit" : {
+-      "edu_url" : "edukit.cloud.huawei.com.cn",
+-      "dh_url" : "edukit.cloud.huawei.com.cn"
+-    }
+-  },
+-  "region" : "DE",
+-  "configuration_version" : "3.0",
+-  "appInfos" : [
+-    {
+-      "package_name" : "org.thunderdog.challegram",
+-      "client" : {
+-        "app_id" : "101754199"
+-      },
+-      "app_info" : {
+-        "package_name" : "org.thunderdog.challegram",
+-        "app_id" : "101754199"
+-      },
+-      "oauth_client" : {
+-        "client_type" : 1,
+-        "client_id" : "101754199"
+-      }
+-    }
+-  ]
+-}
+\ No newline at end of file
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -633,7 +633,6 @@ android {
+ 
+         val selectedMinSdk = maxOf(
+           variant.minSdk,
+-          Config.MIN_SDK_VERSION_HUAWEI.takeIf { config.isHuaweiBuild } ?: 0,
+           ndkMinSdkVersion
+         )
+         minSdk = selectedMinSdk
+@@ -1212,7 +1211,3 @@ dependencies {
+     androidTestImplementation(project(":tests:core"))
+   }
+ }
+-
+-if (config.isHuaweiBuild) {
+-  apply(plugin = libs.huawei.agconnect.get().group)
+-}
+\ No newline at end of file
+diff --git a/app/proguard-hms.pro b/app/proguard-hms.pro
+deleted file mode 100644
+--- a/app/proguard-hms.pro
++++ /dev/null
+@@ -1,9 +0,0 @@
+--ignorewarnings
+--keepattributes *Annotation*
+--keepattributes Exceptions
+--keepattributes InnerClasses
+--keepattributes Signature
+--keepattributes SourceFile,LineNumberTable
+--keep class com.huawei.hianalytics.**{*;}
+--keep class com.huawei.updatesdk.**{*;}
+--keep class com.huawei.hms.**{*;}
+\ No newline at end of file
+diff --git a/buildSrc/build.gradle.kts b/buildSrc/build.gradle.kts
+--- a/buildSrc/build.gradle.kts
++++ b/buildSrc/build.gradle.kts
+@@ -75,11 +75,4 @@ dependencies {
+   if (hasTests) {
+     testImplementation(libs.bundles.unit.test)
+   }
+-}
+-
+-apply(from = "${rootDir.parentFile}/properties.gradle.kts")
+-if (extra["huawei"] == true) {
+-  dependencies {
+-    implementation(libs.huawei.agconnect)
+-  }
+ }
+\ No newline at end of file
+diff --git a/buildSrc/settings.gradle.kts b/buildSrc/settings.gradle.kts
+--- a/buildSrc/settings.gradle.kts
++++ b/buildSrc/settings.gradle.kts
+@@ -1,16 +1,11 @@
+ @file:Suppress("UnstableApiUsage", "AvoidApplyPluginMethod")
+ 
+-apply(from = "${rootDir.parentFile}/properties.gradle.kts")
+-
+ dependencyResolutionManagement {
+   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+   repositories {
+     gradlePluginPortal()
+     google()
+     mavenCentral()
+-    if (extra["huawei"] == true) {
+-      maven(url = "https://developer.huawei.com/repo/")
+-    }
+   }
+ 
+ 	versionCatalogs {
+diff --git a/buildSrc/src/main/kotlin/Config.kt b/buildSrc/src/main/kotlin/Config.kt
+--- a/buildSrc/src/main/kotlin/Config.kt
++++ b/buildSrc/src/main/kotlin/Config.kt
+@@ -18,7 +18,6 @@ import java.util.*
+ 
+ object Config {
+   const val MIN_SDK_VERSION = 16
+-  const val MIN_SDK_VERSION_HUAWEI = 17
+   val JAVA_VERSION = org.gradle.api.JavaVersion.VERSION_25
+   val ANDROIDX_MEDIA_EXTENSIONS = arrayOf(
+     "decoder_ffmpeg",
+@@ -92,7 +91,6 @@ data class ApplicationConfig(
+   val majorVersion: Int,
+ 
+   val isExperimentalBuild: Boolean,
+-  val isHuaweiBuild: Boolean,
+   val forceOptimize: Boolean,
+   val doNotObfuscate: Boolean,
+   val build: BuildVersions,
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/plugin/ModulePlugin.kt b/buildSrc/src/main/kotlin/tgx/gradle/plugin/ModulePlugin.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/plugin/ModulePlugin.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/plugin/ModulePlugin.kt
+@@ -229,9 +229,6 @@ open class ModulePlugin : Plugin<Project> {
+                   getDefaultProguardFile(ProguardFiles.ProguardFile.OPTIMIZE.fileName),
+                   "proguard-rules.pro"
+                 )
+-                if (config.isHuaweiBuild) {
+-                  proguardFile("proguard-hms.pro")
+-                }
+               }
+             }
+ 
+@@ -248,10 +245,6 @@ open class ModulePlugin : Plugin<Project> {
+                 getDefaultProguardFile(ProguardFiles.ProguardFile.OPTIMIZE.fileName),
+                 "proguard-rules.pro"
+               )
+-
+-              if (config?.isHuaweiBuild ?: false) {
+-                proguardFile("proguard-hms.pro")
+-              }
+             }
+           }
+         }
+@@ -295,9 +288,6 @@ open class ModulePlugin : Plugin<Project> {
+                       getDefaultProguardFile(ProguardFiles.ProguardFile.OPTIMIZE.fileName),
+                       "proguard-rules.pro"
+                     )
+-                    if (config.isHuaweiBuild) {
+-                      proguardFile("proguard-hms.pro")
+-                    }
+                   }
+                 }
+               }
+@@ -312,10 +302,6 @@ open class ModulePlugin : Plugin<Project> {
+                   getDefaultProguardFile(ProguardFiles.ProguardFile.OPTIMIZE.fileName),
+                   "proguard-rules.pro"
+                 )
+-
+-                if (config?.isHuaweiBuild ?: false) {
+-                  proguardFile("proguard-hms.pro")
+-                }
+               }
+             }
+           }
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+@@ -36,7 +36,7 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+     val isExampleBuild = false
+     val isExperimentalBuild = false
+     val applicationExtension = getOrDefault(properties, "tgx.extension", defaults).also {
+-      require(it == "none" || it == "hms")
++      require(it == "none")
+     }
+ 
+     val sdkDir = properties.getOrThrow("sdk.dir").also {
+@@ -85,8 +85,6 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+         properties.getProperty("app.sources_url", ""),
+       isExperimentalBuild =
+         isExperimentalBuild,
+-      isHuaweiBuild =
+-        applicationExtension == "hms",
+       forceOptimize =
+         properties.getProperty("app.forceoptimize")?.toBoolean() ?: false,
+       doNotObfuscate =
+diff --git a/extension/hms/build.gradle.kts b/extension/hms/build.gradle.kts
+deleted file mode 100644
+--- a/extension/hms/build.gradle.kts
++++ /dev/null
+@@ -1,15 +0,0 @@
+-plugins {
+-  id("java-toolchain-convention")
+-  id(libs.plugins.android.library.get().pluginId)
+-  id("tgx-module")
+-}
+-
+-dependencies {
+-  implementation(libs.huawei.hms)
+-  implementation(project(":tdlib"))
+-  api(project(":extension:bridge"))
+-}
+-
+-android {
+-  namespace = "tgx.extension"
+-}
+\ No newline at end of file
+diff --git a/extension/hms/src/main/AndroidManifest.xml b/extension/hms/src/main/AndroidManifest.xml
+deleted file mode 100644
+--- a/extension/hms/src/main/AndroidManifest.xml
++++ /dev/null
+@@ -1,22 +0,0 @@
+-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+-
+-  <uses-permission android:name="android.permission.INTERNET"/>
+-  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+-  <application>
+-    <service
+-      android:name="tgx.extension.hms.HuaweiPushListenerService"
+-      android:exported="false"
+-      android:foregroundServiceType="dataSync|remoteMessaging">
+-      <intent-filter>
+-        <action android:name="com.huawei.push.action.MESSAGING_EVENT"/>
+-      </intent-filter>
+-    </service>
+-  </application>
+-
+-  <queries>
+-    <intent>
+-      <action android:name="com.huawei.hms.core.aidlservice" />
+-    </intent>
+-  </queries>
+-
+-</manifest>
+\ No newline at end of file
+diff --git a/extension/hms/src/main/kotlin/tgx/extension/TelegramXExtension.kt b/extension/hms/src/main/kotlin/tgx/extension/TelegramXExtension.kt
+deleted file mode 100644
+--- a/extension/hms/src/main/kotlin/tgx/extension/TelegramXExtension.kt
++++ /dev/null
+@@ -1,27 +0,0 @@
+-package tgx.extension
+-
+-import android.app.Application
+-import android.content.Context
+-import com.huawei.hms.push.HmsMessaging
+-import tgx.bridge.DeviceTokenRetriever
+-import tgx.bridge.Extension
+-import tgx.extension.hms.HuaweiDeviceTokenRetriever
+-import tgx.extension.hms.obtainHuaweiAppId
+-
+-object TelegramXExtension : Extension("hms") {
+-  override fun createNewTokenRetriever(context: Context): DeviceTokenRetriever? {
+-    val appId = obtainHuaweiAppId(context)
+-    return if (appId.isNotEmpty()) {
+-      // Enable HMS if Google Play Services are unavailable, and HMS is properly configured.
+-      HuaweiDeviceTokenRetriever(appId)
+-    } else {
+-      null
+-    }
+-  }
+-
+-  override fun configure(application: Application, deviceTokenRetriever: DeviceTokenRetriever) {
+-    if (deviceTokenRetriever !is HuaweiDeviceTokenRetriever) {
+-      HmsMessaging.getInstance(application).isAutoInitEnabled = false
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/extension/hms/src/main/kotlin/tgx/extension/hms/Huawei.kt b/extension/hms/src/main/kotlin/tgx/extension/hms/Huawei.kt
+deleted file mode 100644
+--- a/extension/hms/src/main/kotlin/tgx/extension/hms/Huawei.kt
++++ /dev/null
+@@ -1,7 +0,0 @@
+-package tgx.extension.hms
+-
+-import android.content.Context
+-import com.huawei.agconnect.AGConnectOptionsBuilder
+-
+-fun obtainHuaweiAppId(context: Context): String =
+-  AGConnectOptionsBuilder().build(context).getString("/client/app_id") ?: ""
+\ No newline at end of file
+diff --git a/extension/hms/src/main/kotlin/tgx/extension/hms/HuaweiDeviceTokenRetriever.kt b/extension/hms/src/main/kotlin/tgx/extension/hms/HuaweiDeviceTokenRetriever.kt
+deleted file mode 100644
+--- a/extension/hms/src/main/kotlin/tgx/extension/hms/HuaweiDeviceTokenRetriever.kt
++++ /dev/null
+@@ -1,57 +0,0 @@
+-package tgx.extension.hms
+-
+-import android.content.Context
+-import com.huawei.hms.aaid.HmsInstanceId
+-import com.huawei.hms.api.ConnectionResult
+-import com.huawei.hms.api.HuaweiApiAvailability
+-import com.huawei.hms.push.HmsMessaging
+-import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.launch
+-import kotlinx.coroutines.withContext
+-import org.drinkless.tdlib.TdApi.DeviceTokenHuaweiPush
+-import tgx.bridge.DeviceTokenRetriever
+-import tgx.bridge.PushManagerBridge
+-import tgx.bridge.TokenRetrieverListener
+-
+-
+-class HuaweiDeviceTokenRetriever(val appId: String) : DeviceTokenRetriever("hms") {
+-  override fun isAvailable(context: Context): Boolean =
+-    HuaweiApiAvailability.getInstance().isHuaweiMobileNoticeAvailable(context) == ConnectionResult.SUCCESS
+-
+-  override fun performInitialization(context: Context): Boolean {
+-    PushManagerBridge.log("HMS: initializing...")
+-    try {
+-      return if (appId.isNotEmpty()) {
+-        PushManagerBridge.log("HMS: initialized app_id: %s", appId)
+-        true
+-      } else {
+-        PushManagerBridge.log("HMS: initialization failed: missing app_id")
+-        return false
+-      }
+-    } catch (e: Throwable) {
+-      PushManagerBridge.error("HMS: initialization failed with error", e)
+-      return false
+-    }
+-  }
+-
+-  override fun fetchDeviceToken(context: Context, listener: TokenRetrieverListener) {
+-    PushManagerBridge.applicationScope.launch {
+-      withContext(Dispatchers.IO) {
+-        try {
+-          PushManagerBridge.log("HMS: requesting token...")
+-          val token = HmsInstanceId.getInstance(context)
+-            .getToken(appId, HmsMessaging.DEFAULT_TOKEN_SCOPE)
+-          PushManagerBridge.log("HMS: successfully fetched token: %s", token)
+-          withContext(Dispatchers.Main) {
+-            listener.onTokenRetrievalSuccess(DeviceTokenHuaweiPush(token, true))
+-          }
+-        } catch (e: Throwable) {
+-          PushManagerBridge.error("HMS: token fetch failed with error", e)
+-          withContext(Dispatchers.Main) {
+-            listener.onTokenRetrievalError("HUAWEI_REQUEST_ERROR", e)
+-          }
+-        }
+-      }
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/extension/hms/src/main/kotlin/tgx/extension/hms/HuaweiPushListenerService.kt b/extension/hms/src/main/kotlin/tgx/extension/hms/HuaweiPushListenerService.kt
+deleted file mode 100644
+--- a/extension/hms/src/main/kotlin/tgx/extension/hms/HuaweiPushListenerService.kt
++++ /dev/null
+@@ -1,20 +0,0 @@
+-package tgx.extension.hms
+-
+-import com.huawei.hms.push.HmsMessageService
+-import com.huawei.hms.push.RemoteMessage
+-import org.drinkless.tdlib.TdApi.DeviceTokenHuaweiPush
+-import tgx.bridge.PushManagerBridge
+-
+-class HuaweiPushListenerService : HmsMessageService() {
+-  override fun onNewToken(token: String) =
+-    PushManagerBridge.onNewToken(this, DeviceTokenHuaweiPush(token, true))
+-
+-  override fun onMessageReceived(remoteMessage: RemoteMessage) {
+-    val payload = mutableMapOf<String, Any>()
+-
+-    payload["huawei.sent_time"] = remoteMessage.sentTime
+-    payload["p"] = remoteMessage.data
+-
+-    PushManagerBridge.onMessageReceived(this, payload, remoteMessage.sentTime, remoteMessage.ttl)
+-  }
+-}
+\ No newline at end of file
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -17,9 +17,6 @@ androidx-interpolator = "1.0.0"
+ 
+ google-zxing = "3.6.0"
+ 
+-huawei-agcp = "1.9.6.300"
+-huawei-hms = "6.13.0.301"
+-
+ shortcutbadger = "1.1.22"
+ relinker = "1.4.5"
+ konfetti = "2.2.0"
+@@ -213,9 +210,6 @@ google-zxing-core = { module = "com.google.zxing:core", version.ref = "google-zx
+ 
+ osmdroid = { module = "org.osmdroid:osmdroid-android", version.ref = "osmdroid" }
+ 
+-huawei-agconnect = { module = "com.huawei.agconnect:agcp", version.ref = "huawei-agcp" }
+-huawei-hms = { module = "com.huawei.hms:push", version.ref = "huawei-hms" }
+-
+ okhttp-legacy = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp-legacy" }
+ okhttp-latest = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp-latest" }
+ 
+diff --git a/properties.gradle.kts b/properties.gradle.kts
+--- a/properties.gradle.kts
++++ b/properties.gradle.kts
+@@ -40,8 +40,7 @@ fun resolveGradleProperty(name: String): String? {
+ }
+ 
+ val extension = resolveGradleProperty("tgx.extension") ?: "none"
+-if (extension != "none" && extension != "hms") {
++if (extension != "none") {
+   error("Unknown extension: ${extension}")
+ }
+-extra["huawei"] = (extension == "hms")
+ extra["extension"] = extension
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -16,9 +16,6 @@ dependencyResolutionManagement {
+     google()
+     mavenCentral()
+     maven(url = "https://jitpack.io")
+-    if (extra["huawei"] == true) {
+-      maven(url = "https://developer.huawei.com/repo/")
+-    }
+   }
+ }
+ 
