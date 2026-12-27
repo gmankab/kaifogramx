@@ -1,0 +1,309 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] privacy: remove reCAPTCHA
+
+Drop the Google reCAPTCHA SDK. Telegram still gets the reCAPTCHA
+version of the vanilla flavor, and verification requests fail with the
+INTERNAL_ERROR the SDK reports on a device without Google Play
+services.
+---
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -1259,13 +1259,6 @@ dependencies {
+     libs.google.play.integrity.marshmallow,
+     libs.google.play.integrity.latest
+   )
+-  // ReCaptcha: https://cloud.google.com/recaptcha/docs/release-notes
+-  flavorImplementation(
+-    libs.google.recaptcha.legacy,
+-    libs.google.recaptcha.lollipop,
+-    libs.google.recaptcha.marshmallow,
+-    libs.google.recaptcha.latest
+-  )
+   // AndroidX/media: https://github.com/androidx/media/blob/release/RELEASENOTES.md
+   flavorImplementation(
+     libs.androidx.media.common.legacy,
+diff --git a/app/src/main/java/org/thunderdog/challegram/BaseActivity.java b/app/src/main/java/org/thunderdog/challegram/BaseActivity.java
+--- a/app/src/main/java/org/thunderdog/challegram/BaseActivity.java
++++ b/app/src/main/java/org/thunderdog/challegram/BaseActivity.java
+@@ -159,7 +159,6 @@ import me.vkryl.core.lambda.RunnableData;
+ import me.vkryl.core.reference.ReferenceList;
+ import me.vkryl.core.reference.ReferenceUtils;
+ import nl.dionsegijn.konfetti.xml.KonfettiView;
+-import tgx.app.RecaptchaProviderRegistry;
+ import tgx.webproxy.WebProxyCarriers;
+ 
+ @SuppressWarnings("deprecation")
+@@ -382,8 +381,6 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
+     WebProxyCarriers.deleteLeftProfilesAfterStart();
+     AppState.ensureReady();
+ 
+-    RecaptchaProviderRegistry.setApplication(this.getApplication());
+-
+     appUpdater = new AppUpdater(this);
+     roundVideoController = new RoundVideoController(this);
+     recordAudioVideoController = new RecordAudioVideoController(this);
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -43,8 +43,6 @@ import com.google.android.play.core.integrity.IntegrityManager;
+ import com.google.android.play.core.integrity.IntegrityManagerFactory;
+ import com.google.android.play.core.integrity.IntegrityTokenRequest;
+ import com.google.android.play.core.integrity.IntegrityTokenResponse;
+-import com.google.android.recaptcha.RecaptchaAction;
+-import com.google.android.recaptcha.RecaptchaTasksClient;
+ import com.google.firebase.FirebaseOptions;
+ 
+ import org.drinkless.tdlib.Client;
+@@ -136,7 +134,6 @@ import me.vkryl.core.lambda.RunnableData;
+ import me.vkryl.core.lambda.RunnableInt;
+ import me.vkryl.core.lambda.RunnableLong;
+ import me.vkryl.core.util.ConditionalExecutor;
+-import tgx.app.RecaptchaProviderRegistry;
+ import tgx.flavor.Passkeys;
+ import tgx.td.ChatId;
+ import tgx.td.ChatPosition;
+@@ -9734,11 +9731,6 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+       return str.toUpperCase(Locale.ROOT).replaceAll(" ", "_");
+     }
+ 
+-    public static String formatReCaptchaMessage (Exception e) {
+-      if (e == null) return "NULL";
+-      if (e.getMessage() == null) return "MSG_NULL";
+-      return e.getMessage().replaceAll(" ", "_").toUpperCase(Locale.ROOT);
+-    }
+   }
+ 
+   public void requestPlayIntegrity (long verificationId, String nonce, ApplicationVerificationCallback callback) {
+@@ -9794,32 +9786,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+   }
+ 
+   public void requestRecaptcha (long verificationId, String action, String recaptchaKeyId, ApplicationVerificationCallback callback) {
+-    TDLib.Tag.recaptcha("Received ReCaptcha request verificationId=%d action=%s", verificationId, action);
+-    RunnableData<ApplicationVerificationException> onError = e -> {
+-      TDLib.Tag.recaptcha("failure verificationId=%d: %s", verificationId, Log.toString(e));
+-      callback.onApplicationVerificationResult(e.getMessage());
+-    };
+-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) {
+-      onError.runWithData(new ApplicationVerificationException("RECAPTCHA_FAILED_SDK_TOO_LOW_" + Build.VERSION.SDK_INT));
+-      return;
+-    }
+-    RunnableData<RecaptchaTasksClient> actor = client -> {
+-      client.executeTask(RecaptchaAction.custom(action))
+-        .addOnSuccessListener(token -> {
+-          if (token != null) {
+-            TDLib.Tag.recaptcha("success verificationId=%d", verificationId);
+-            callback.onApplicationVerificationResult(token);
+-          } else {
+-            onError.runWithData(new ApplicationVerificationException("RECAPTCHA_FAILED_TOKEN_NULL"));
+-          }
+-        })
+-        .addOnFailureListener(taskError ->
+-          onError.runWithData(new ApplicationVerificationException("RECAPTCHA_FAILED_TASK_EXCEPTION_" + ApplicationVerificationException.formatReCaptchaMessage(taskError), taskError))
+-        );
+-    };
+-    RecaptchaProviderRegistry.execute(recaptchaKeyId, actor, clientError ->
+-      onError.runWithData(new ApplicationVerificationException("RECAPTCHA_FAILED_GETCLIENT_EXCEPTION_" + ApplicationVerificationException.formatReCaptchaMessage(clientError), clientError))
+-    );
++    callback.onApplicationVerificationResult("RECAPTCHA_FAILED_GETCLIENT_EXCEPTION_INTERNAL_ERROR");
+   }
+ 
+   private TdApi.AgeVerificationParameters ageVerificationParameters;
+diff --git a/app/src/main/kotlin/tgx/app/RecaptchaContext.kt b/app/src/main/kotlin/tgx/app/RecaptchaContext.kt
+deleted file mode 100644
+--- a/app/src/main/kotlin/tgx/app/RecaptchaContext.kt
++++ /dev/null
+@@ -1,61 +0,0 @@
+-package tgx.app
+-
+-import android.app.Application
+-import com.google.android.recaptcha.RecaptchaTasksClient
+-import org.thunderdog.challegram.telegram.Tdlib
+-import tgx.flavor.getRecaptchaTasksClient
+-
+-private typealias Callback = (RecaptchaTasksClient?, Exception?) -> Unit
+-
+-class RecaptchaContext(
+-  val application: Application,
+-  val recaptchaSiteKey: String
+-) {
+-  private var initializationStarted: Boolean = false
+-  private var client: RecaptchaTasksClient? = null
+-  private var fatalError: Exception? = null
+-  private val pendingCallbacks: ArrayDeque<Callback> = ArrayDeque()
+-
+-  val isInitialized: Boolean
+-    get() = client != null || fatalError != null
+-
+-  fun initialize () {
+-    if (initializationStarted)
+-      return
+-    initializationStarted = true
+-    recaptchaSiteKey.takeIf {
+-      it.isNotEmpty()
+-    }?.let { siteKey ->
+-      getRecaptchaTasksClient(application, siteKey)
+-        .addOnSuccessListener {
+-          client = it
+-          executeScheduledTasks()
+-        }
+-        .addOnFailureListener {
+-          fatalError = it
+-          executeScheduledTasks()
+-        }
+-    } ?: {
+-      fatalError = Tdlib.ApplicationVerificationException("RECAPTCHA_FAILED_NO_KEY_ID")
+-      executeScheduledTasks()
+-    }
+-  }
+-
+-  fun withClient(callback: Callback) {
+-    if (isInitialized) {
+-      callback(client, fatalError)
+-    } else {
+-      pendingCallbacks.addLast(callback)
+-      initialize()
+-    }
+-  }
+-
+-  private fun executeScheduledTasks () {
+-    if (!isInitialized)
+-      return
+-    while (pendingCallbacks.isNotEmpty()) {
+-      val callback = pendingCallbacks.removeFirst()
+-      callback(client, fatalError)
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/main/kotlin/tgx/app/RecaptchaProviderRegistry.kt b/app/src/main/kotlin/tgx/app/RecaptchaProviderRegistry.kt
+deleted file mode 100644
+--- a/app/src/main/kotlin/tgx/app/RecaptchaProviderRegistry.kt
++++ /dev/null
+@@ -1,53 +0,0 @@
+-package tgx.app
+-
+-import android.app.Application
+-import com.google.android.recaptcha.RecaptchaTasksClient
+-import me.vkryl.core.lambda.RunnableData
+-
+-data class PostponedTask(
+-  val keyId: String,
+-  val actor: RunnableData<RecaptchaTasksClient>,
+-  val onError: RunnableData<Exception>
+-)
+-
+-object RecaptchaProviderRegistry {
+-  private var application: Application? = null
+-  private val map: MutableMap<String, RecaptchaContext> = mutableMapOf()
+-  private val postponedTasks: ArrayDeque<PostponedTask> = ArrayDeque()
+-
+-  @JvmStatic
+-  fun setApplication(application: Application) {
+-    this.application = application
+-    executePostponedTasks()
+-  }
+-
+-  @JvmStatic
+-  fun execute(keyId: String, actor: RunnableData<RecaptchaTasksClient>, onError: RunnableData<Exception>) {
+-    postponedTasks.addLast(PostponedTask(keyId, actor, onError))
+-    executePostponedTasks()
+-  }
+-
+-  private fun getContext(siteKey: String): RecaptchaContext {
+-    return map[siteKey] ?: application?.let {
+-      val modifiedContext = RecaptchaContext(it, siteKey)
+-      map[siteKey] = modifiedContext
+-      modifiedContext
+-    } ?: error("Not initialized.")
+-  }
+-
+-  private fun executePostponedTasks() {
+-    while (application != null && postponedTasks.isNotEmpty()) {
+-      val task = postponedTasks.first()
+-      val context = getContext(task.keyId)
+-      postponedTasks.removeFirst()
+-      context.initialize()
+-      context.withClient { client, exception ->
+-        if (client != null) {
+-          task.actor.runWithData(client)
+-        } else {
+-          task.onError.runWithData(exception)
+-        }
+-      }
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/onlyLegacy/AndroidManifest.xml b/app/src/onlyLegacy/AndroidManifest.xml
+--- a/app/src/onlyLegacy/AndroidManifest.xml
++++ b/app/src/onlyLegacy/AndroidManifest.xml
+@@ -8,7 +8,6 @@
+     com.otaliastudios.opengl
+ 
+     minSdk 19:
+-    com.google.android.recaptcha
+     com.google.android.play.core.integrity.client
+     androidx.annotation.experimental
+     androidx.media3.datasource
+@@ -27,7 +26,6 @@
+   <uses-sdk tools:overrideLibrary="
+     com.otaliastudios.transcoder,
+     com.otaliastudios.opengl,
+-    com.google.android.recaptcha,
+     com.google.android.play.core.integrity.client,
+     androidx.annotation.experimental,
+     androidx.media3.transformer,
+diff --git a/app/src/onlyLegacy/kotlin/tgx/flavor/LegacyFlavor.kt b/app/src/onlyLegacy/kotlin/tgx/flavor/LegacyFlavor.kt
+--- a/app/src/onlyLegacy/kotlin/tgx/flavor/LegacyFlavor.kt
++++ b/app/src/onlyLegacy/kotlin/tgx/flavor/LegacyFlavor.kt
+@@ -3,7 +3,6 @@
+ 
+ package tgx.flavor
+ 
+-import android.app.Application
+ import android.content.BroadcastReceiver
+ import android.content.Context
+ import android.content.Intent
+@@ -11,18 +10,12 @@ import android.content.IntentFilter
+ import android.os.Build
+ import androidx.annotation.DrawableRes
+ import androidx.multidex.MultiDexApplication
+-import com.google.android.gms.tasks.Task
+-import com.google.android.recaptcha.Recaptcha
+-import com.google.android.recaptcha.RecaptchaTasksClient
+ import org.thunderdog.challegram.widget.SwirlView
+ 
+ typealias Barcode = com.google.mlkit.vision.barcode.Barcode
+ 
+ typealias TgxApplication = MultiDexApplication
+ 
+-fun getRecaptchaTasksClient(application: Application, siteKey: String): Task<RecaptchaTasksClient> =
+-  Recaptcha.getTasksClient(application, siteKey)
+-
+ @Suppress("UnspecifiedRegisterReceiverFlag")
+ fun registerReceiver(
+   context: Context,
+diff --git a/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt b/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt
+--- a/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt
++++ b/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt
+@@ -10,9 +10,6 @@ import android.content.Intent
+ import android.content.IntentFilter
+ import androidx.annotation.DrawableRes
+ import androidx.core.content.ContextCompat
+-import com.google.android.gms.tasks.Task
+-import com.google.android.recaptcha.Recaptcha
+-import com.google.android.recaptcha.RecaptchaTasksClient
+ import org.thunderdog.challegram.R
+ import org.thunderdog.challegram.widget.SwirlView
+ import org.webrtc.ContextUtils;
+@@ -21,9 +18,6 @@ typealias Barcode = com.google.mlkit.vision.barcode.common.Barcode
+ 
+ typealias TgxApplication = Application
+ 
+-fun getRecaptchaTasksClient(application: Application, siteKey: String): Task<RecaptchaTasksClient> =
+-  Recaptcha.fetchTaskClient(application, siteKey)
+-
+ fun registerReceiver(
+   context: Context,
+   receiver: BroadcastReceiver,
