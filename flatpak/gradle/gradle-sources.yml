@@ -115,8 +115,16 @@
   sha256: 340d617121f8ef8e02a6680c8f357aa3e542276d0c8a1cdcb6fd98984b2cb7b9
   dest: maven/androidx/appcompat/appcompat/1.1.0
 - type: file
+  url: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat/1.1.0/appcompat-1.1.0.aar
+  sha256: 8d7299bca44cb3bdf17f5595766acbf459fc81fee223e8686cc6acd3a42ab5c0
+  dest: maven/androidx/appcompat/appcompat/1.1.0
+- type: file
   url: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat/1.2.0/appcompat-1.2.0.module
   sha256: 2670902fc6c26047c42e0f60ee34656fa071841db370de958198413b5ab58fc3
+  dest: maven/androidx/appcompat/appcompat/1.2.0
+- type: file
+  url: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat/1.2.0/appcompat-1.2.0.aar
+  sha256: 3d2131a55a61a777322e2126e0018011efa6339e53b44153eb651b16020cca70
   dest: maven/androidx/appcompat/appcompat/1.2.0
 - type: file
   url: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat/1.2.0/appcompat-1.2.0.pom
@@ -139,8 +147,16 @@
   sha256: 046011e16cb01b6f14842565661551110ef1b6427483f5d9068493f4c49690f2
   dest: maven/androidx/appcompat/appcompat-resources/1.1.0
 - type: file
+  url: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat-resources/1.1.0/appcompat-resources-1.1.0.aar
+  sha256: 19944d32b46551a17c347e21894b95837fbd7baaafc9e2082794344f222f7361
+  dest: maven/androidx/appcompat/appcompat-resources/1.1.0
+- type: file
   url: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat-resources/1.2.0/appcompat-resources-1.2.0.pom
   sha256: 149dd8cec3664bef8ffde86c396ba1e2ab156ea68793d29800d008bacbc9c0f8
+  dest: maven/androidx/appcompat/appcompat-resources/1.2.0
+- type: file
+  url: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat-resources/1.2.0/appcompat-resources-1.2.0.aar
+  sha256: c470297c03ff3de1c3d15dacf0be0cae63abc10b52f021dd07ae28daa3100fe5
   dest: maven/androidx/appcompat/appcompat-resources/1.2.0
 - type: file
   url: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat-resources/1.2.0/appcompat-resources-1.2.0.module
@@ -793,6 +809,10 @@
 - type: file
   url: https://dl.google.com/dl/android/maven2/androidx/fragment/fragment/1.6.2/fragment-1.6.2.pom
   sha256: 4ae4177623da16c641d7555da92a547f40f7660186ce86469931a794283139d4
+  dest: maven/androidx/fragment/fragment/1.6.2
+- type: file
+  url: https://dl.google.com/dl/android/maven2/androidx/fragment/fragment/1.6.2/fragment-1.6.2.aar
+  sha256: df7ba73f377dbd7ccd28b112afd08d28b60ec2c6bc91ec658609c845442ace08
   dest: maven/androidx/fragment/fragment/1.6.2
 - type: file
   url: https://dl.google.com/dl/android/maven2/androidx/fragment/fragment/1.6.2/fragment-1.6.2.module
@@ -4530,3 +4550,11 @@
   url: https://plugins.gradle.org/m2/org/tensorflow/tensorflow-lite-metadata/0.2.0/tensorflow-lite-metadata-0.2.0.jar
   sha256: e9f18b8a41f017e9033cb0ed85c8a2ba2307292cdfe25eae365923e7a31d2a70
   dest: maven/org/tensorflow/tensorflow-lite-metadata/0.2.0
+- type: file
+  url: https://repo.maven.apache.org/maven2/org/osmdroid/osmdroid-android/6.1.20/osmdroid-android-6.1.20.pom
+  sha256: cbcf0f42fa8cd1ec0bc60c4eb807db48792f9081cb6c34a869a07e7b3f1cb159
+  dest: maven/org/osmdroid/osmdroid-android/6.1.20
+- type: file
+  url: https://repo.maven.apache.org/maven2/org/osmdroid/osmdroid-android/6.1.20/osmdroid-android-6.1.20.aar
+  sha256: 2cbec2a2a1a671a76849897748080079a3158a7a4c8554b86f2c75860f91046a
+  dest: maven/org/osmdroid/osmdroid-android/6.1.20
