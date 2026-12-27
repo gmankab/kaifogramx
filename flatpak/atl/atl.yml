@@ -108,12 +108,9 @@ modules:
   - name: bionic_translation
     buildsystem: meson
     sources:
-      - type: git
-        url: https://gitlab.com/android_translation_layer/bionic_translation.git
-        commit: 764bd6c823fb1270dd1f19f4d23570fc7e4c7e43
-        disable-submodules: true
-      - type: patch
-        path: ../../patches/atl/pwrite-chk.patch
+      - type: archive
+        url: https://github.com/gmankab/bionic_translation/archive/d91f57c470f808467378a5df93f66966b84e6f52.tar.gz
+        sha256: 2bd143b7658f9d4564acf865ed7674ea9cf18a57f0b75916d90a5ac52b9155ab
 
   - name: art_standalone
     no-autogen: true
@@ -128,15 +125,9 @@ modules:
       env:
         LIBRARY_PATH: /app/lib
     sources:
-      - type: git
-        url: https://gitlab.com/android_translation_layer/art_standalone.git
-        commit: 381138f574985b593eaaa64ad5660cfc4040d4b4
-      - type: patch
-        path: ../../patches/atl/objects-check-index.patch
-      - type: patch
-        path: ../../patches/atl/art-arm64-only.patch
-        only-arches:
-          - aarch64
+      - type: archive
+        url: https://github.com/gmankab/art_standalone/archive/0e9b660671c53781114b5519d1ad482d7938d26e.tar.gz
+        sha256: bd09ca2f6abbcfae7531ed5be3d32f1995a1aaae6ba7ab73ce9247c8dcc48e9e
 
   # Build-time-only jar dependency for ATL jni_upcall_gen tool
   - name: asm
@@ -192,8 +183,8 @@ modules:
       - -Dgetopt_jar_path=/app/share/java/java-getopt.jar
     sources:
       - type: archive
-        url: https://github.com/gmankab/android_translation_layer/archive/c1059f470bb9488cfb6956869ff495db8aed5cc4.tar.gz
-        sha256: f8844acb144290ec895c795a90780d9c1bd10d3b3438352adffd85c371b29c11
+        url: https://github.com/gmankab/android_translation_layer/archive/c7d1b8b1cabadbef50d07531dd14a44fc8277105.tar.gz
+        sha256: bc80621b8017bc5e94f4480e1436dc8bf123fdc3d96d97cccedec64b350d2f42
 
   - name: cacerts
     buildsystem: simple
