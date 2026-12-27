@@ -13,6 +13,7 @@
     - ../../patches/penguinization/system-media.patch
     - ../../patches/penguinization/system-libsrtp.patch
     - ../../patches/penguinization/apk-excludes.patch
+    - ../../patches/penguinization/no-play-auth.patch
 - type: patch
   paths:
     - ../../patches/privacy/api-credentials.patch
