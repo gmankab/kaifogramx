@@ -1,5 +1,5 @@
 From: gmanka <gmankab@gmail.com>
-Subject: [PATCH] privacy: remove emulator telemetry
+Subject: [PATCH] remove telemetry: emulator detection
 
 always report is_emulator=false
 ---

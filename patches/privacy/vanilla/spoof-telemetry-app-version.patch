@@ -1,5 +1,5 @@
 From: gmanka <gmankab@gmail.com>
-Subject: [PATCH] privacy: spoof app version telemetry
+Subject: [PATCH] spoof telemetry: app version
 
 kaifogramx linux flatpak build reports pixel 11 device name
 for both arm and x86 builds

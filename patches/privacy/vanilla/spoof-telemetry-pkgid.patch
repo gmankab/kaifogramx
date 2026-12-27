@@ -1,5 +1,5 @@
 From: gmanka <gmankab@gmail.com>
-Subject: [PATCH] privacy: remove pkgid telementry
+Subject: [PATCH] spoof telemetry: pkgid
 
 always report vanilla tgx package id
 ---

@@ -1,5 +1,5 @@
 From: gmanka <gmankab@gmail.com>
-Subject: [PATCH] privacy: remove push service telemetry
+Subject: [PATCH] remove telemetry: push service
 
 push service leaks:
 

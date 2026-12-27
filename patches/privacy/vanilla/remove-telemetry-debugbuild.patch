@@ -1,5 +1,5 @@
 From: gmanka <gmankab@gmail.com>
-Subject: [PATCH] privacy: remove debugbuild telemetry
+Subject: [PATCH] remove telemetry: debugbuild
 ---
 diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
 --- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java

@@ -1,5 +1,5 @@
 From: gmanka <gmankab@gmail.com>
-Subject: [PATCH] privacy: remove crash telemetry
+Subject: [PATCH] remove telemetry: crash
 
 disable crash reports upload and store them locally
 

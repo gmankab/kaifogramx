@@ -1,5 +1,5 @@
 From: gmanka <gmankab@gmail.com>
-Subject: [PATCH] privacy: remove installer telemetry
+Subject: [PATCH] spoof telemetry: installer
 
 always report com.google.android.packageinstaller
 ---
