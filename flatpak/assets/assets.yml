@@ -10,6 +10,7 @@ sources:
     commands:
       - exec /app/bin/android-translation-layer
         --gapplication-app-id="$FLATPAK_ID"
+        --sdk-int=37
         /app/share/kaifogramx/tgx.apk "$@"
 build-commands:
   - install -Dm755 kaifogramx /app/bin/kaifogramx
