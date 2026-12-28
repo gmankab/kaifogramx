@@ -1,0 +1,11 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] use flatpaked android-sdk, cmake, rust
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- /dev/null
++++ b/local.properties
+@@ -0,0 +1,3 @@
++sdk.dir=/app/android-sdk
++cmake.dir=/app/android-sdk/cmake/3.22.1
++rust.dir=/usr/lib/sdk/rust-stable

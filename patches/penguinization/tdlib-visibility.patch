@@ -1,0 +1,34 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] scope tdlib visibility settings
+
+this fixes foss build
+
+Assisted-by: gpt-6.3 astra persistent
+---
+--- a/app/jni/BuildTd.cmake
++++ b/app/jni/BuildTd.cmake
+@@ -138,16 +138,15 @@
+ 	VISIBILITY_INLINES_HIDDEN OFF
+ )
+
+-set(CMAKE_C_VISIBILITY_PRESET default)
+-set(CMAKE_CXX_VISIBILITY_PRESET default)
+-set(CMAKE_VISIBILITY_INLINES_HIDDEN OFF)
++function(add_tgx_tdlib)
++	set(CMAKE_C_VISIBILITY_PRESET default)
++	set(CMAKE_CXX_VISIBILITY_PRESET default)
++	set(CMAKE_VISIBILITY_INLINES_HIDDEN OFF)
++	set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
++	add_subdirectory("${TDLIB_SOURCE_DIRECTORY}" tdlib EXCLUDE_FROM_ALL)
++endfunction()
+
+-set(TD_SAVED_FIND_ROOT_PATH_MODE_PROGRAM "${CMAKE_FIND_ROOT_PATH_MODE_PROGRAM}")
+-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+-
+-add_subdirectory("${TDLIB_SOURCE_DIRECTORY}" tdlib EXCLUDE_FROM_ALL)
+-
+-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM "${TD_SAVED_FIND_ROOT_PATH_MODE_PROGRAM}")
++add_tgx_tdlib()
+
+ file(REMOVE "${OPENSSL_SSL_LIBRARY}")
+ file(REMOVE "${OPENSSL_CRYPTO_LIBRARY}")

@@ -1,0 +1,47 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] use linux native tlottie
+
+drop tlottie build from gradle and link tgx against linux native build
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -856,5 +856,4 @@
+         nativeBuildTasks += buildLibvpxTask
+         nativeBuildTasks += buildFfmpegTask
+-        nativeBuildTasks += buildTlottieTasks[key] ?: error("tlottie task not found for $key")
+       }
+
+--- a/app/jni/CMakeLists.txt
++++ b/app/jni/CMakeLists.txt
+@@ -164,14 +164,4 @@
+ include("${PROJECT_SOURCE_DIR}/BuildOpusfile.cmake")
+
+-# tlottie
+-set(TLOTTIE_LIB_PATH "${TLOTTIE_DIR}/${ANDROID_ABI}/lib/libtlottie.a")
+-add_library(tlottie STATIC IMPORTED)
+-set_target_properties(tlottie PROPERTIES IMPORTED_LOCATION "${TLOTTIE_LIB_PATH}")
+-target_include_directories(tlottie INTERFACE "${THIRDPARTY_DIR}/tlottie/include")
+-if(NOT EXISTS "${TLOTTIE_LIB_PATH}")
+-  message(WARNING
+-    "Missing dependency: tlottie. Run :app:buildTlottie or Refresh Linked C++ Projects")
+-endif()
+-
+ # lz4
+ include("${PROJECT_SOURCE_DIR}/BuildLz4.cmake")
+@@ -247,4 +237,5 @@
+ )
+ target_include_directories(${NATIVE_LIB} PRIVATE
++  /app/include
+   "${THIRDPARTY_DIR}/telegram_intro"
+   "${ANDROIDX_MEDIA_DIR}"
+@@ -289,7 +280,7 @@
+   opusfile
+   opus
+-  tlottie
+   lz4
+   prisma
++  /app/lib/libtlottie.so
+ )
+ if (${USE_WEBP})

@@ -1,0 +1,13 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] drop google play authentication service
+
+drop bc this service does not exist in atl
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -1087,3 +1087,2 @@
+   sinceNougatImplementation(libs.androidx.credentials.latest)
+-  sinceNougatImplementation(libs.androidx.credentials.play.services.auth.latest)
+   // AndroidX/media: https://github.com/androidx/media/blob/release/RELEASENOTES.md

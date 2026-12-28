@@ -1,0 +1,17 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] drop vp9 neon runtime check
+
+this check breaks x86 flatpak builds,
+on arm this check is not neccessary
+
+Assisted-by: gpt-6.3 astra medium
+---
+--- a/buildSrc/src/main/kotlin/tgx/gradle/task/PatchJetpackMediaTask.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/task/PatchJetpackMediaTask.kt
+@@ -105,4 +105,6 @@
+     return source
+       .replace("\r\n", "\n")
++      .replaceOnce("#include <cpu-features.h>\n", "")
++      .replaceOnce("  if (!(android_getCpuFeatures() & ANDROID_CPU_ARM_FEATURE_NEON)) return 0;\n", "")
+       .replaceOnce(
+         "struct JniFrameBuffer {\n",

@@ -1,0 +1,113 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Restore the x86_64 backend for the desktop build
+
+Keep the NDK assembler selection, SSE2 flags and Gradle ABI mapping needed by the x86_64 Flatpak.
+
+Assisted-by: gpt-6.3 astra medium
+---
+diff --git a/app/jni/CMakeLists.txt b/app/jni/CMakeLists.txt
+--- a/app/jni/CMakeLists.txt
++++ b/app/jni/CMakeLists.txt
+@@ -43,15 +43,29 @@ set(VPX_DIR "${LIBVPX_DIR}/${ANDROID_ABI}")
+ set(VPX_LIB_PATH "${VPX_DIR}/lib/libvpx.a")
+ 
+ # == Constants ==
++# $IS_ARM_FAMILY – armeabi-v7a or arm64-v8a
+ 
+-set(IS_ARM_FAMILY yes)
++if (${ANDROID_ABI} STREQUAL "armeabi-v7a" OR ${ANDROID_ABI} STREQUAL "arm64-v8a")
++  set(IS_ARM_FAMILY yes)
++else()
++  set(IS_ARM_FAMILY no)
++endif()
+ 
+ # == CMake global settings ==
+ 
+ set(CMAKE_SKIP_RPATH ON)
+ set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+ 
+-enable_language(ASM)
++if (${IS_ARM_FAMILY})
++  enable_language(ASM)
++else()
++  if (NOT TGX_NASM)
++    message(FATAL_ERROR "TGX_NASM is not set")
++  endif()
++  # The NDK's toolchain file sets its yasm, which -DCMAKE_ASM_NASM_COMPILER doesn't override
++  set(CMAKE_ASM_NASM_COMPILER "${TGX_NASM}")
++  enable_language(ASM_NASM)
++endif()
+ set(ORIGINAL_CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS}")
+ 
+ add_compile_options(
+@@ -284,7 +298,7 @@ target_link_options(${NATIVE_LIB} PRIVATE
+   "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-Wl,--exclude-libs,ALL>"
+ )
+ 
+-if (${ANDROID_ABI} STREQUAL "arm64-v8a")
++if (${ANDROID_ABI} STREQUAL "arm64-v8a" OR ${ANDROID_ABI} STREQUAL "x86_64")
+   # Enable 16 KB ELF alignment.
+   target_link_options(${NATIVE_LIB} PRIVATE
+     "-Wl,-z,max-page-size=16384"
+diff --git a/app/jni/tgvoip/CMakeLists.txt b/app/jni/tgvoip/CMakeLists.txt
+--- a/app/jni/tgvoip/CMakeLists.txt
++++ b/app/jni/tgvoip/CMakeLists.txt
+@@ -177,6 +177,10 @@ elseif(${ANDROID_ABI} STREQUAL "arm64-v8a")
+     WEBRTC_ARCH_ARM64
+     WEBRTC_HAS_NEON
+   )
++elseif(${ANDROID_ABI} STREQUAL "x86_64")
++  target_compile_definitions(${TGCALLS_LIB} PUBLIC
++    HAVE_SSE2
++  )
+ endif()
+ 
+ target_link_libraries(${TGCALLS_LIB}
+@@ -200,7 +204,7 @@ target_link_options(${TGCALLS_LIB} PRIVATE
+   "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-Wl,--exclude-libs,ALL>"
+ )
+ 
+-if (${ANDROID_ABI} STREQUAL "arm64-v8a")
++if (${ANDROID_ABI} STREQUAL "arm64-v8a" OR ${ANDROID_ABI} STREQUAL "x86_64")
+   # Enable 16 KB ELF alignment.
+   target_link_options(${TGCALLS_LIB} PRIVATE
+     "-Wl,-z,max-page-size=16384"
+diff --git a/buildSrc/src/main/kotlin/Config.kt b/buildSrc/src/main/kotlin/Config.kt
+--- a/buildSrc/src/main/kotlin/Config.kt
++++ b/buildSrc/src/main/kotlin/Config.kt
+@@ -122,7 +122,8 @@ enum class Abi(
+   ARM(0),
+ 
+   ARMEABI_V7A(1),
+-  ARM64_V8A(2);
++  ARM64_V8A(2),
++  X64(4);
+ 
+   val isSingleAbi: Boolean
+     get() =
+@@ -137,7 +138,8 @@ enum class Abi(
+   companion object {
+     val FILTERS = listOf(
+       "arm64-v8a",
+-      "armeabi-v7a"
++      "armeabi-v7a",
++      "x86_64"
+     )
+ 
+     fun toFilters(abi: String): List<String> =
+@@ -160,6 +162,7 @@ enum class Abi(
+           when (abiFilter) {
+             "arm64-v8a" -> abi == ARM64_V8A || abi == ARM || abi == UNIVERSAL
+             "armeabi-v7a" -> abi == ARMEABI_V7A || abi == ARM || abi == UNIVERSAL
++            "x86_64" -> abi == X64 || abi == UNIVERSAL
+             else -> {
+               fatal("Unknown abi argument: $abi")
+             }
+@@ -183,6 +186,7 @@ enum class Abi(
+       when (abiFilter) {
+         "arm32", "armeabi-v7a" -> ARMEABI_V7A
+         "arm64", "arm64-v8a" -> ARM64_V8A
++        "x64", "x86_64" -> X64
+         "all", "universal" -> UNIVERSAL
+         "arm" -> ARM
+         else -> {
