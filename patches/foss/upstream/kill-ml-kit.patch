@@ -1,0 +1,350 @@
+From: Kartatz <105828205+Kartatz@users.noreply.github.com>
+Subject: [PATCH] [TF][KILL] kill ML Kit
+
+Upstream-commit: 728ec18c4c004649c662088829299ae8bac26960
+---
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -1202,15 +1202,6 @@ dependencies {
+     libs.google.play.services.location.lollipop,
+     libs.google.play.services.location.latest
+   )
+-  // ML Kit: https://developers.google.com/ml-kit/release-notes
+-  flavorImplementation(
+-    libs.google.play.services.mlkit.barcode.scanning.legacy,
+-    libs.google.play.services.mlkit.barcode.scanning.latest
+-  )
+-  flavorImplementation(
+-    libs.google.mlkit.language.id.legacy,
+-    libs.google.mlkit.language.id.latest
+-  )
+   // Firebase: https://firebase.google.com/support/release-notes/android
+   flavorImplementation(
+     libs.google.firebase.messaging.legacy,
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -48,13 +48,6 @@
+ # https://github.com/androidx/media/issues/2535
+ -keep class androidx.media3.transformer.ExoPlayerAssetLoader$Factory { *; }
+ 
+-# https://developers.google.com/ml-kit/known-issues#android_issues
+--keep class com.google.mlkit.nl.languageid.internal.LanguageIdentificationJni { *; }
+--keep class com.google.mlkit.nl.languageid.internal.ThickLanguageIdentifier { *; }
+--keepclasseswithmembernames class com.google.mlkit.nl.languageid.internal.LanguageIdentificationJni {
+-  native <methods>;
+-}
+-
+ # == THIRDPARTY ==
+ 
+ # MP4Parser
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -149,9 +149,6 @@
+     <meta-data
+       android:name="google_analytics_adid_collection_enabled"
+       android:value="false" />
+-    <meta-data
+-        android:name="com.google.mlkit.vision.DEPENDENCIES"
+-        android:value="barcode,model2,model3" />
+ 
+     <service android:name=".service.FirebaseListenerService"
+       android:exported="false">
+diff --git a/app/src/main/java/org/thunderdog/challegram/ui/camera/CameraQrBridge.kt b/app/src/main/java/org/thunderdog/challegram/ui/camera/CameraQrBridge.kt
+--- a/app/src/main/java/org/thunderdog/challegram/ui/camera/CameraQrBridge.kt
++++ b/app/src/main/java/org/thunderdog/challegram/ui/camera/CameraQrBridge.kt
+@@ -12,19 +12,11 @@
+  */
+ package org.thunderdog.challegram.ui.camera
+ 
+-import android.graphics.ImageFormat
+ import android.graphics.RectF
+ import android.os.Build
+ import androidx.annotation.RequiresApi
+ import androidx.camera.core.ImageProxy
+ import androidx.core.content.ContextCompat
+-import com.google.android.gms.tasks.OnFailureListener
+-import com.google.android.gms.tasks.OnSuccessListener
+-import com.google.mlkit.common.MlKitException
+-import com.google.mlkit.vision.barcode.BarcodeScanner
+-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+-import com.google.mlkit.vision.barcode.BarcodeScanning
+-import com.google.mlkit.vision.common.InputImage
+ import com.google.zxing.*
+ import com.google.zxing.common.HybridBinarizer
+ import com.google.zxing.qrcode.QRCodeReader
+@@ -32,9 +24,6 @@ import com.google.zxing.qrcode.detector.FinderPattern
+ import org.thunderdog.challegram.Log
+ import org.thunderdog.challegram.U
+ import org.thunderdog.challegram.ui.camera.legacy.CameraApiLegacy
+-import org.thunderdog.challegram.unsorted.AppContext
+-import org.thunderdog.challegram.unsorted.Settings
+-import tgx.flavor.Barcode
+ import java.nio.ByteBuffer
+ import java.util.concurrent.Executor
+ import java.util.concurrent.ExecutorService
+@@ -48,30 +37,9 @@ class CameraQrBridge(manager: CameraManager<*>) {
+   private val delegate: CameraDelegate = manager.delegate
+   private val mainExecutor: Executor = ContextCompat.getMainExecutor(manager.context)
+   private val zxingReader = QRCodeReader()
+-  private var barcodeScanner: BarcodeScanner? = null
+-  private var mlkitFailed = false
+-
+-  init {
+-    if (U.isGooglePlayServicesAvailable(AppContext.get()) && !Settings.instance().needForceZxingQrProcessing()) {
+-      try {
+-        barcodeScanner = BarcodeScanning.getClient(
+-          BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+-            .build()
+-        )
+-      } catch (e: Exception) {
+-        Log.e(Log.TAG_CAMERA, e)
+-      }
+-    }
+-  }
+ 
+   fun destroy() {
+-    barcodeScanner?.apply {
+-      close()
+-    }?.also {
+-      barcodeScanner = null
+-    }
+     backgroundExecutor.shutdown()
+-    mlkitFailed = false
+   }
+ 
+   @RequiresApi(Build.VERSION_CODES.LOLLIPOP)
+@@ -80,22 +48,11 @@ class CameraQrBridge(manager: CameraManager<*>) {
+     proxy.use {
+       val mediaImage = it.image
+       if (mediaImage != null) {
+-        if (this.isGmsImplementationSupported) {
+-          gmsImplementation(
+-            InputImage.fromMediaImage(
+-              mediaImage,
+-              proxy.imageInfo.rotationDegrees
+-            ),
+-            bufferAsBytes(proxy.planes[0].buffer),
+-            U.isRotated(proxy.imageInfo.rotationDegrees)) {
+-          }
+-        } else {
+-          zxingImplementation(
+-            bufferAsBytes(proxy.planes[0].buffer),
+-            proxy.width,
+-            proxy.height,
+-            proxy.imageInfo.rotationDegrees) {
+-          }
++        zxingImplementation(
++          bufferAsBytes(proxy.planes[0].buffer),
++          proxy.width,
++          proxy.height,
++          proxy.imageInfo.rotationDegrees) {
+         }
+       }
+     }
+@@ -109,81 +66,12 @@ class CameraQrBridge(manager: CameraManager<*>) {
+   ) {
+     val rotation = delegate.getCurrentCameraOrientation()
+ 
+-    if (this.isGmsImplementationSupported) {
+-      gmsImplementation(
+-        InputImage.fromByteArray(
+-          data,
+-          previewWidth,
+-          previewHeight,
+-          rotation,
+-          ImageFormat.NV21
+-        ), data, U.isRotated(rotation)) {
+-        legacyApi.notifyCanReadNextFrame()
+-      }
+-    } else {
+-      zxingImplementation(
+-        data,
+-        previewWidth,
+-        previewHeight,
+-        rotation) {
+-        legacyApi.notifyCanReadNextFrame()
+-      }
+-    }
+-  }
+-
+-  val isGmsImplementationSupported: Boolean
+-    get() = barcodeScanner != null && !mlkitFailed
+-
+-  private fun gmsImplementation(
+-    image: InputImage,
+-    safeData: ByteArray,
+-    swapSizes: Boolean,
+-    onCompleteListener: (() -> Unit)?
+-  ) {
+-    barcodeScanner!!.process(image).addOnSuccessListener(
+-      mainExecutor,
+-      OnSuccessListener { barcodes: MutableList<Barcode?>? ->
+-        if (barcodes!!.isEmpty()) {
+-          delegate.onQrCodeNotFound()
+-        } else {
+-          val first: Barcode = barcodes[0]!!
+-
+-          if (swapSizes) {
+-            delegate.onQrCodeFound(
+-              first.rawValue,
+-              RectF(first.boundingBox),
+-              image.width,
+-              image.height,
+-              0,
+-              false
+-            )
+-          } else {
+-            delegate.onQrCodeFound(
+-              first.rawValue,
+-              RectF(first.boundingBox),
+-              image.height,
+-              image.width,
+-              0,
+-              false
+-            )
+-          }
+-        }
+-      }).addOnFailureListener(OnFailureListener { ex: Exception? ->
+-      if (ex is MlKitException) {
+-        //Log.w("MlkitException - reverting to ZXing [code: %s, msg: %s]", ((MlKitException) ex).getErrorCode(), ex.getMessage());
+-        mlkitFailed = true
+-        zxingImplementation(
+-          safeData,
+-          image.width,
+-          image.height,
+-          image.rotationDegrees,
+-          onCompleteListener
+-        )
+-      } else {
+-        Log.e(Log.TAG_CAMERA, ex)
+-      }
+-    }).addOnCompleteListener { result ->
+-      if (onCompleteListener != null) onCompleteListener()
++    zxingImplementation(
++      data,
++      previewWidth,
++      previewHeight,
++      rotation) {
++      legacyApi.notifyCanReadNextFrame()
+     }
+   }
+ 
+diff --git a/app/src/main/java/org/thunderdog/challegram/util/LanguageDetector.java b/app/src/main/java/org/thunderdog/challegram/util/LanguageDetector.java
+--- a/app/src/main/java/org/thunderdog/challegram/util/LanguageDetector.java
++++ b/app/src/main/java/org/thunderdog/challegram/util/LanguageDetector.java
+@@ -1,12 +1,9 @@
+ package org.thunderdog.challegram.util;
+ 
+ import android.content.Context;
+-import android.os.Build;
+ 
+ import androidx.annotation.Nullable;
+ 
+-import org.thunderdog.challegram.Log;
+-
+ import me.vkryl.core.lambda.RunnableData;
+ 
+ public class LanguageDetector {
+@@ -15,37 +12,8 @@ public class LanguageDetector {
+   }
+ 
+   private static void detectLanguage (Context context, String text, RunnableData<String> onSuccess, @Nullable RunnableData<Throwable> onFail, boolean initializeFirst) {
+-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) {
+-      if (onFail != null) {
+-        onFail.runWithData(new IllegalStateException("Not available on this Android version."));
+-      }
+-      return;
+-    }
+-    try {
+-      if (initializeFirst) {
+-        com.google.mlkit.common.sdkinternal.MlKitContext.zza(context);
+-      }
+-      com.google.mlkit.nl.languageid.LanguageIdentification.getClient()
+-        .identifyLanguage(text)
+-        .addOnSuccessListener(str -> {
+-          if (onSuccess != null) {
+-            onSuccess.runWithData(str);
+-          }
+-        })
+-        .addOnFailureListener(e -> {
+-          if (onFail != null) {
+-            onFail.runWithData(e);
+-          }
+-        });
+-    } catch (Throwable t) {
+-      if (t instanceof IllegalStateException && !initializeFirst) {
+-        detectLanguage(context, text, onSuccess, onFail, true);
+-        return;
+-      }
+-      Log.w("LanguageDetector failure", t);
+-      if (onFail != null) {
+-        onFail.runWithData(t);
+-      }
++    if (onFail != null) {
++      onFail.runWithData(new IllegalStateException("Language detection is unavailable in the FOSS build."));
+     }
+   }
+ }
+diff --git a/app/src/onlyLegacy/kotlin/tgx/flavor/LegacyFlavor.kt b/app/src/onlyLegacy/kotlin/tgx/flavor/LegacyFlavor.kt
+--- a/app/src/onlyLegacy/kotlin/tgx/flavor/LegacyFlavor.kt
++++ b/app/src/onlyLegacy/kotlin/tgx/flavor/LegacyFlavor.kt
+@@ -12,8 +12,6 @@ import androidx.annotation.DrawableRes
+ import androidx.multidex.MultiDexApplication
+ import org.thunderdog.challegram.widget.SwirlView
+ 
+-typealias Barcode = com.google.mlkit.vision.barcode.Barcode
+-
+ typealias TgxApplication = MultiDexApplication
+ 
+ @Suppress("UnspecifiedRegisterReceiverFlag")
+diff --git a/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt b/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt
+--- a/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt
++++ b/app/src/sinceLollipop/kotlin/tgx/flavor/ModernFlavor.kt
+@@ -14,8 +14,6 @@ import org.thunderdog.challegram.R
+ import org.thunderdog.challegram.widget.SwirlView
+ import org.webrtc.ContextUtils;
+ 
+-typealias Barcode = com.google.mlkit.vision.barcode.common.Barcode
+-
+ typealias TgxApplication = Application
+ 
+ fun registerReceiver(
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -76,9 +76,6 @@ google-play-services-base-latest = "18.11.1"
+ google-play-services-basement-latest = "18.12.1"
+ google-play-services-maps-latest = "20.1.0"
+ google-play-services-location-latest = "21.4.0"
+-google-play-services-mlkit-barcode-scanning-latest = "18.3.1"
+-
+-google-mlkit-language-id-latest = "17.0.6"
+ 
+ # marshmallow
+ 
+@@ -136,9 +133,6 @@ firebase-messaging-legacy = "22.0.0" # 23.0.0+ requires minSdk 19
+ google-play-services-base-legacy = "17.6.0" # 18.0.0+ requires minSdk 21
+ google-play-services-maps-legacy = "17.0.1"
+ google-play-services-location-legacy = "18.0.0"
+-google-play-services-mlkit-barcode-scanning-legacy = "16.2.1" # 18.3.0+ requires minSdk 21, 18.3.1+ requires minSdk 26
+-
+-google-mlkit-language-id-legacy = "16.1.1"
+ 
+ [libraries]
+ desugaring = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugaring" }
+@@ -273,12 +267,6 @@ google-play-services-location-legacy = { module = "com.google.android.gms:play-s
+ google-play-services-location-lollipop = { module = "com.google.android.gms:play-services-location", version.ref = "google-play-services-location-lollipop" }
+ google-play-services-location-latest = { module = "com.google.android.gms:play-services-location", version.ref = "google-play-services-location-latest" }
+ 
+-google-play-services-mlkit-barcode-scanning-legacy = { module = "com.google.android.gms:play-services-mlkit-barcode-scanning", version.ref = "google-play-services-mlkit-barcode-scanning-legacy" }
+-google-play-services-mlkit-barcode-scanning-latest = { module = "com.google.android.gms:play-services-mlkit-barcode-scanning", version.ref = "google-play-services-mlkit-barcode-scanning-latest" }
+-
+-google-mlkit-language-id-legacy = { module = "com.google.mlkit:language-id", version.ref = "google-mlkit-language-id-legacy" }
+-google-mlkit-language-id-latest = { module = "com.google.mlkit:language-id", version.ref = "google-mlkit-language-id-latest" }
+-
+ huawei-agconnect = { module = "com.huawei.agconnect:agcp", version.ref = "huawei-agcp" }
+ huawei-hms = { module = "com.huawei.hms:push", version.ref = "huawei-hms" }
+ 

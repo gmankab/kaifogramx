@@ -1,0 +1,1003 @@
+From: Kartatz <105828205+Kartatz@users.noreply.github.com>
+Subject: [PATCH] [TF][KILL] kill Firebase Cloud Messaging
+
+Upstream-commit: 8da3e2d6641eb459c6884fde1eb19dbb9168d2ca
+---
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,20 +20,6 @@ plugins {
+ }
+ 
+ val config = tgxConfig.config.get()
+-val customGoogleServices = config.googleServicesFile?.let { rootDir.resolve(it) }
+-val usedGoogleServices = customGoogleServices ?: file("google-services.json")
+-if (customGoogleServices != null && !customGoogleServices.exists()) {
+-  fatal("google_services.file: ${customGoogleServices.path} doesn't exist")
+-}
+-val hasFirebaseMessaging = (customGoogleServices != null || !config.isExperimentalBuild) &&
+-  hasGoogleServicesClient(usedGoogleServices, config.applicationId)
+-if (!hasFirebaseMessaging && customGoogleServices != null) {
+-  val problem = "${customGoogleServices.path} has no client of ${config.applicationId}"
+-  if (config.applicationId == "org.thunderdog.challegram") {
+-    fatal("$problem: notifications in the app won't work")
+-  }
+-  logger.warn("$problem: pushes of Firebase are off")
+-}
+ val useLegacyPackaging = tgxConfig.useLegacyPackaging.get()
+ val useLegacyNdk = tgxConfig.useLegacyNdk.get()
+ val globalAbiFilters = tgxConfig.abiFilters.get()
+@@ -150,14 +136,6 @@ val generateExceptions = tasks.register<GenerateExceptionsTask>("updateException
+     "generated/tgx/exceptions/kotlin"
+   ))
+ }
+-val validateApiTokens = tasks.register<ValidateApiTokensTask>("validateApiTokens") {
+-  group = "Setup"
+-  description = "Validates some API tokens to make sure they work properly and won't cause problems"
+-  applicationId.set(
+-    config.applicationId
+-  )
+-  googleServicesJson.fileValue(usedGoogleServices)
+-}
+ val fetchLocalizedStrings = tasks.register<FetchLocalizedStringsTask>("fetchLocalizedStrings") {
+   group = "Setup"
+   description = "Generates and updates all strings.xml resources based on translations.telegram.org"
+@@ -457,13 +435,6 @@ android {
+     resValue("string", "account_type", "${config.applicationId}.sync.account")
+     resValue("string", "content_authority", "${config.applicationId}.sync.provider")
+ 
+-    if (hasFirebaseMessaging && customGoogleServices != null) {
+-      googleServicesValues(customGoogleServices, config.applicationId).forEach { (name, value) ->
+-        resValue("string", name, value)
+-      }
+-    }
+-    buildConfigBool("FIREBASE_MESSAGING_ENABLED", hasFirebaseMessaging)
+-
+     buildConfigString("PROJECT_NAME", config.applicationName)
+ 
+     buildConfigString("DOWNLOAD_URL", config.appDownloadUrl)
+@@ -660,11 +631,6 @@ android {
+ 
+         buildConfigBool("CALLS_AVAILABLE", !variant.isLegacy)
+ 
+-        val firebaseInstallationIdEnabled =
+-          !config.useLegacyFcmToken && "sinceMarshmallow" in findExtraFolders(variant)
+-        buildConfigBool("FIREBASE_INSTALLATION_ID_ENABLED", firebaseInstallationIdEnabled)
+-        manifestPlaceholders["firebaseInstallationIdEnabled"] = firebaseInstallationIdEnabled
+-
+         val selectedMinSdk = maxOf(
+           variant.minSdk,
+           Config.MIN_SDK_VERSION_HUAWEI.takeIf { config.isHuaweiBuild } ?: 0,
+@@ -802,9 +768,6 @@ android {
+ 
+   androidComponents {
+     onVariants(selector().withBuildType("release")) { variant ->
+-      if (!config.isExperimentalBuild) {
+-        variant.lifecycleTasks.registerPreBuild(validateApiTokens)
+-      }
+       variant.sources.res?.addGeneratedSourceDirectory(
+         fetchLocalizedStrings, FetchLocalizedStringsTask::resOutputDir
+       )
+@@ -1178,30 +1141,6 @@ dependencies {
+   // Credential Manager: https://developer.android.com/jetpack/androidx/releases/credentials
+   sinceNougatImplementation(libs.androidx.credentials.latest)
+   sinceNougatImplementation(libs.androidx.credentials.play.services.auth.latest)
+-  // Google Play Services: https://developers.google.com/android/guides/releases
+-  flavorImplementation(
+-    libs.google.play.services.base.legacy,
+-    libs.google.play.services.base.lollipop,
+-    libs.google.play.services.base.marshmallow,
+-    libs.google.play.services.base.latest
+-  )
+-  flavorImplementation(
+-    libs.google.play.services.basement.legacy,
+-    libs.google.play.services.basement.lollipop,
+-    libs.google.play.services.basement.marshmallow,
+-    libs.google.play.services.basement.latest
+-  )
+-  // Firebase: https://firebase.google.com/support/release-notes/android
+-  flavorImplementation(
+-    libs.google.firebase.messaging.legacy,
+-    libs.google.firebase.messaging.lollipop,
+-    libs.google.firebase.messaging.marshmallow,
+-    libs.google.firebase.messaging.latest
+-  ) {
+-    exclude(group = "com.google.firebase", module = "firebase-core")
+-    exclude(group = "com.google.firebase", module = "firebase-analytics")
+-    exclude(group = "com.google.firebase", module = "firebase-measurement-connector")
+-  }
+   // AndroidX/media: https://github.com/androidx/media/blob/release/RELEASENOTES.md
+   flavorImplementation(
+     libs.androidx.media.common.legacy,
+@@ -1279,11 +1218,6 @@ dependencies {
+   }
+ }
+ 
+-if (!config.isExperimentalBuild) {
+-  if (customGoogleServices == null) {
+-    apply(plugin = libs.plugins.google.services.get().pluginId)
+-  }
+-  if (config.isHuaweiBuild) {
+-    apply(plugin = libs.huawei.agconnect.get().group)
+-  }
++if (config.isHuaweiBuild) {
++  apply(plugin = libs.huawei.agconnect.get().group)
+ }
+\ No newline at end of file
+diff --git a/app/google-services.json b/app/google-services.json
+deleted file mode 100644
+--- a/app/google-services.json
++++ /dev/null
+@@ -1,48 +0,0 @@
+-{
+-  "project_info": {
+-    "project_number": "1037154859800",
+-    "firebase_url": "https://scenic-parity-125411.firebaseio.com",
+-    "project_id": "scenic-parity-125411",
+-    "storage_bucket": "scenic-parity-125411.appspot.com"
+-  },
+-  "client": [
+-    {
+-      "client_info": {
+-        "mobilesdk_app_id": "1:1037154859800:android:683d617a5fe76437",
+-        "android_client_info": {
+-          "package_name": "org.thunderdog.challegram"
+-        }
+-      },
+-      "oauth_client": [
+-        {
+-          "client_id": "1037154859800-dfe7lhqj3s47e7o0rn2u6k0uoimtcp46.apps.googleusercontent.com",
+-          "client_type": 1,
+-          "android_info": {
+-            "package_name": "org.thunderdog.challegram",
+-            "certificate_hash": "66462134345a6adac3c1d5aea9cef0421b7cab68"
+-          }
+-        },
+-        {
+-          "client_id": "1037154859800-paj1p13kqdomi5fjjp7eutdk8j3o0him.apps.googleusercontent.com",
+-          "client_type": 3
+-        }
+-      ],
+-      "api_key": [
+-        {
+-          "current_key": "AIzaSyC_eeOn-j16lB49kGu_SnTujJwYNvMcWu4"
+-        }
+-      ],
+-      "services": {
+-        "appinvite_service": {
+-          "other_platform_oauth_client": [
+-            {
+-              "client_id": "1037154859800-4q54bedjpc13u5r0slc2hvfcl5t657ku.apps.googleusercontent.com",
+-              "client_type": 3
+-            }
+-          ]
+-        }
+-      }
+-    }
+-  ],
+-  "configuration_version": "1"
+-}
+\ No newline at end of file
+diff --git a/app/src/google/main/java/org/thunderdog/challegram/push/DefaultFirebaseMessagingService.kt b/app/src/google/main/java/org/thunderdog/challegram/push/DefaultFirebaseMessagingService.kt
+deleted file mode 100644
+--- a/app/src/google/main/java/org/thunderdog/challegram/push/DefaultFirebaseMessagingService.kt
++++ /dev/null
+@@ -1,59 +0,0 @@
+-package org.thunderdog.challegram.push
+-
+-import com.google.firebase.messaging.FirebaseMessagingService
+-import com.google.firebase.messaging.RemoteMessage
+-import org.thunderdog.challegram.TDLib
+-import org.thunderdog.challegram.telegram.TdlibAccount
+-import org.thunderdog.challegram.telegram.TdlibManager
+-import org.thunderdog.challegram.unsorted.AppContext
+-import tgx.bridge.PushManagerBridge
+-
+-@Suppress("MissingFirebaseInstanceTokenRefresh")
+-abstract class DefaultFirebaseMessagingService : FirebaseMessagingService() {
+-
+-  override fun onMessageReceived(remoteMessage: RemoteMessage) {
+-    val payload = makePayload(remoteMessage)
+-    val sentTime: Long = remoteMessage.getSentTime()
+-    val ttl: Int = remoteMessage.getTtl()
+-    PushManagerBridge.onMessageReceived(this, payload, sentTime, ttl)
+-  }
+-
+-  override fun onDeletedMessages() {
+-    AppContext.init(applicationContext)
+-    TDLib.Tag.notifications("onDeletedMessages: performing sync for all accounts")
+-    TdlibManager.makeSync(applicationContext, TdlibAccount.NO_ID, TdlibManager.SYNC_CAUSE_DELETED_MESSAGES, 0, !TdlibManager.inUiThread(), 0)
+-  }
+-
+-  companion object {
+-    @Suppress(names = [
+-      "UNNECESSARY_SAFE_CALL",
+-      "SENSELESS_COMPARISON"
+-    ])
+-    private fun makePayload(remoteMessage: RemoteMessage): Map<String, Any> {
+-      val payload = mutableMapOf<String, Any>()
+-      payload["google.sent_time"] = remoteMessage.getSentTime()
+-      val notification = remoteMessage.getNotification()
+-      if (notification != null) {
+-        notification.sound?.takeIf { it.isNotEmpty() }?.let { sound ->
+-          payload["google.notification.sound"] = sound
+-        }
+-      } else {
+-        val intent = remoteMessage.toIntent()
+-        val extras = intent.extras
+-        if (extras != null) {
+-          val sound =
+-            extras.getString("gcm.n.sound2") ?:
+-            extras.getString("gcm.n.sound") ?:
+-            ""
+-          if (sound.isNotEmpty()) {
+-            payload["google.notification.sound"] = sound
+-          }
+-        }
+-      }
+-      remoteMessage.data?.let {
+-        payload.putAll(it)
+-      }
+-      return payload
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/google/main/java/org/thunderdog/challegram/service/DefaultFirebaseTokenRetriever.kt b/app/src/google/main/java/org/thunderdog/challegram/service/DefaultFirebaseTokenRetriever.kt
+deleted file mode 100644
+--- a/app/src/google/main/java/org/thunderdog/challegram/service/DefaultFirebaseTokenRetriever.kt
++++ /dev/null
+@@ -1,43 +0,0 @@
+-package org.thunderdog.challegram.service
+-
+-import android.content.Context
+-import com.google.firebase.FirebaseApp
+-import me.vkryl.core.isEmpty
+-import org.thunderdog.challegram.U
+-import tgx.bridge.DeviceTokenRetriever
+-import tgx.bridge.PushManagerBridge
+-import java.util.regex.Pattern
+-
+-abstract class DefaultFirebaseTokenRetriever : DeviceTokenRetriever("firebase") {
+-  override fun isAvailable(context: Context): Boolean =
+-    U.isGooglePlayServicesAvailable(context)
+-
+-  override fun performInitialization(context: Context): Boolean {
+-    try {
+-      PushManagerBridge.log("FirebaseApp is initializing...")
+-      if (FirebaseApp.initializeApp(context) != null) {
+-        PushManagerBridge.log("FirebaseApp initialization finished successfully")
+-        return true
+-      } else {
+-        PushManagerBridge.log("FirebaseApp initialization failed")
+-      }
+-    } catch (e: Throwable) {
+-      PushManagerBridge.error("FirebaseApp initialization failed with error", e)
+-    }
+-    return false
+-  }
+-
+-  companion object {
+-    fun extractFirebaseErrorName(e: Throwable): String {
+-      val message: String = e.message!!
+-      if (!isEmpty(message)) {
+-        val matcher = Pattern.compile("(?<=: )[A-Z_]+$").matcher(message)
+-        if (matcher.find()) {
+-          return matcher.group()
+-        }
+-        return message
+-      }
+-      return e.javaClass.getSimpleName()
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt b/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt
+deleted file mode 100644
+--- a/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt
++++ /dev/null
+@@ -1,31 +0,0 @@
+-package org.thunderdog.challegram.push
+-
+-import android.content.Context
+-import com.google.android.gms.tasks.OnSuccessListener
+-import com.google.firebase.messaging.FirebaseMessaging
+-import org.drinkless.tdlib.TdApi.DeviceTokenFirebaseCloudMessaging
+-import org.thunderdog.challegram.service.DefaultFirebaseTokenRetriever
+-import tgx.bridge.PushManagerBridge
+-import tgx.bridge.TokenRetrieverListener
+-
+-class FirebaseDeviceTokenRetriever : DefaultFirebaseTokenRetriever() {
+-  override fun fetchDeviceToken(context: Context, listener: TokenRetrieverListener) {
+-    try {
+-      PushManagerBridge.log("FirebaseMessaging: requesting token...")
+-      FirebaseMessaging.getInstance().token.addOnSuccessListener(OnSuccessListener { token ->
+-        PushManagerBridge.log("FirebaseMessaging: successfully fetched token: \"%s\"", token)
+-        listener.onTokenRetrievalSuccess(DeviceTokenFirebaseCloudMessaging(token, true))
+-      }).addOnFailureListener { e: Exception? ->
+-        val errorName = extractFirebaseErrorName(e!!)
+-        PushManagerBridge.error(
+-          "FirebaseMessaging: token fetch failed ($errorName)",
+-          e
+-        )
+-        listener.onTokenRetrievalError(errorName, e)
+-      }
+-    } catch (e: Throwable) {
+-      PushManagerBridge.error("FirebaseMessaging: token fetch failed with error", e)
+-      listener.onTokenRetrievalError("FIREBASE_REQUEST_ERROR", e)
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/service/FirebaseListenerService.kt b/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/service/FirebaseListenerService.kt
+deleted file mode 100644
+--- a/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/service/FirebaseListenerService.kt
++++ /dev/null
+@@ -1,25 +0,0 @@
+-/*
+- * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
+- *
+- * File created on 19/11/2016
+- */
+-package org.thunderdog.challegram.service
+-
+-import org.drinkless.tdlib.TdApi.DeviceTokenFirebaseCloudMessaging
+-import org.thunderdog.challegram.push.DefaultFirebaseMessagingService
+-import tgx.bridge.PushManagerBridge.onNewToken
+-
+-class FirebaseListenerService : DefaultFirebaseMessagingService() {
+-  override fun onNewToken(newToken: String) {
+-    onNewToken(this, DeviceTokenFirebaseCloudMessaging(newToken, true))
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/google/sinceMarshmallow/AndroidManifest.xml b/app/src/google/sinceMarshmallow/AndroidManifest.xml
+--- a/app/src/google/sinceMarshmallow/AndroidManifest.xml
++++ b/app/src/google/sinceMarshmallow/AndroidManifest.xml
+@@ -1,9 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+   android:installLocation="auto">
+-  <application>
+-    <meta-data
+-      android:name="firebase_messaging_installation_id_enabled"
+-      android:value="${firebaseInstallationIdEnabled}" />
+-  </application>
+-</manifest>
+\ No newline at end of file
++  <application />
++</manifest>
+diff --git a/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt b/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt
+deleted file mode 100644
+--- a/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt
++++ /dev/null
+@@ -1,65 +0,0 @@
+-package org.thunderdog.challegram.push
+-
+-import android.content.Context
+-import com.google.android.gms.tasks.OnSuccessListener
+-import com.google.firebase.installations.FirebaseInstallations
+-import com.google.firebase.messaging.FirebaseMessaging
+-import org.drinkless.tdlib.TdApi.DeviceTokenFirebaseCloudMessaging
+-import org.thunderdog.challegram.BuildConfig
+-import org.thunderdog.challegram.service.DefaultFirebaseTokenRetriever
+-import tgx.bridge.PushManagerBridge
+-import tgx.bridge.TokenRetrieverListener
+-
+-class FirebaseDeviceTokenRetriever : DefaultFirebaseTokenRetriever() {
+-  override fun fetchDeviceToken(context: Context, listener: TokenRetrieverListener) {
+-    try {
+-      if (!BuildConfig.FIREBASE_INSTALLATION_ID_ENABLED) {
+-        fetchToken(listener)
+-        return
+-      }
+-      PushManagerBridge.log("FirebaseMessaging: registering...")
+-      FirebaseMessaging.getInstance().register().addOnSuccessListener(OnSuccessListener { _ ->
+-        PushManagerBridge.log("FirebaseMessaging: successfully registered, obtaining installation ID...")
+-        FirebaseInstallations.getInstance().id
+-          .addOnSuccessListener { installationId ->
+-            PushManagerBridge.log("FirebaseMessaging: successfully fetched installation ID: \"%s\"", installationId)
+-            listener.onTokenRetrievalSuccess(DeviceTokenFirebaseCloudMessaging(installationId, true))
+-          }
+-          .addOnFailureListener { e: Exception? ->
+-            val errorName = extractFirebaseErrorName(e!!)
+-            PushManagerBridge.error(
+-              "FirebaseMessaging: installation ID fetch failed ($errorName)",
+-              e
+-            )
+-            listener.onTokenRetrievalError(errorName, e)
+-          }
+-      }).addOnFailureListener { e: Exception? ->
+-        val errorName = extractFirebaseErrorName(e!!)
+-        PushManagerBridge.error(
+-          "FirebaseMessaging: registration failed ($errorName)",
+-          e
+-        )
+-        listener.onTokenRetrievalError(errorName, e)
+-      }
+-    } catch (e: Throwable) {
+-      PushManagerBridge.error("FirebaseMessaging: token fetch failed with error", e)
+-      listener.onTokenRetrievalError("FIREBASE_REQUEST_ERROR", e)
+-    }
+-  }
+-
+-  @Suppress("DEPRECATION")
+-  private fun fetchToken(listener: TokenRetrieverListener) {
+-    PushManagerBridge.log("FirebaseMessaging: requesting token...")
+-    FirebaseMessaging.getInstance().token.addOnSuccessListener(OnSuccessListener { token ->
+-      PushManagerBridge.log("FirebaseMessaging: successfully fetched token: \"%s\"", token)
+-      listener.onTokenRetrievalSuccess(DeviceTokenFirebaseCloudMessaging(token, true))
+-    }).addOnFailureListener { e: Exception? ->
+-      val errorName = extractFirebaseErrorName(e!!)
+-      PushManagerBridge.error(
+-        "FirebaseMessaging: token fetch failed ($errorName)",
+-        e
+-      )
+-      listener.onTokenRetrievalError(errorName, e)
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/service/FirebaseListenerService.kt b/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/service/FirebaseListenerService.kt
+deleted file mode 100644
+--- a/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/service/FirebaseListenerService.kt
++++ /dev/null
+@@ -1,35 +0,0 @@
+-/*
+- * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
+- *
+- * File created on 19/11/2016
+- */
+-package org.thunderdog.challegram.service
+-
+-import org.drinkless.tdlib.TdApi.DeviceTokenFirebaseCloudMessaging
+-import org.thunderdog.challegram.BuildConfig
+-import org.thunderdog.challegram.push.DefaultFirebaseMessagingService
+-import tgx.bridge.PushManagerBridge.onNewToken
+-
+-class FirebaseListenerService : DefaultFirebaseMessagingService() {
+-  @Suppress("OVERRIDE_DEPRECATION")
+-  override fun onNewToken(newToken: String) {
+-    if (!BuildConfig.FIREBASE_INSTALLATION_ID_ENABLED) {
+-      onNewToken(this, DeviceTokenFirebaseCloudMessaging(newToken, true))
+-    }
+-  }
+-
+-  override fun onRegistered(installationId: String) {
+-    if (BuildConfig.FIREBASE_INSTALLATION_ID_ENABLED) {
+-      onNewToken(this, DeviceTokenFirebaseCloudMessaging(installationId, true))
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -140,22 +140,6 @@
+     tools:targetApi="37"
+     tools:ignore="RtlEnabled">
+ 
+-    <meta-data
+-      android:name="firebase_analytics_collection_deactivated"
+-      android:value="true" />
+-    <meta-data
+-      android:name="firebase_analytics_collection_enabled"
+-      android:value="false" />
+-    <meta-data
+-      android:name="google_analytics_adid_collection_enabled"
+-      android:value="false" />
+-
+-    <service android:name=".service.FirebaseListenerService"
+-      android:exported="false">
+-      <intent-filter>
+-        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+-      </intent-filter>
+-    </service>
+     <service
+       android:name=".service.NetworkListenerService"
+       android:enabled="true"
+diff --git a/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt b/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
+--- a/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
++++ b/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
+@@ -16,11 +16,10 @@ package org.thunderdog.challegram
+ 
+ import android.content.Context
+ import androidx.work.Configuration
+-import com.google.firebase.messaging.FirebaseMessaging
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.MainScope
+ import org.osmdroid.config.Configuration as OsmConfiguration
+-import org.thunderdog.challegram.push.FirebaseDeviceTokenRetriever
++import org.thunderdog.challegram.push.NoPushDeviceTokenRetriever
+ import org.thunderdog.challegram.service.PushHandler
+ import org.thunderdog.challegram.telegram.TdlibManager
+ import org.thunderdog.challegram.unsorted.AppContext
+@@ -51,7 +50,7 @@ class BaseApplication : TgxApplication(), Configuration.Provider {
+       },
+       object : DeviceTokenRetrieverFactory {
+         override fun onCreateNewTokenRetriever(context: Context): DeviceTokenRetriever {
+-          val defaultTokenRetriever = FirebaseDeviceTokenRetriever()
++          val defaultTokenRetriever = NoPushDeviceTokenRetriever()
+           val tokenRetriever = TelegramXExtension.createNewTokenRetriever(context)
+           return tokenRetriever?.takeIf {
+             !BuildConfig.EXPERIMENTAL && (
+@@ -68,9 +67,6 @@ class BaseApplication : TgxApplication(), Configuration.Provider {
+     if (!BuildConfig.EXPERIMENTAL) {
+       val deviceTokenRetriever = DeviceTokenRetrieverInstance.get()
+       TelegramXExtension.configure(this, deviceTokenRetriever)
+-      if (deviceTokenRetriever !is FirebaseDeviceTokenRetriever) {
+-        FirebaseMessaging.getInstance().isAutoInitEnabled = false
+-      }
+     }
+   }
+ 
+diff --git a/app/src/main/java/org/thunderdog/challegram/U.java b/app/src/main/java/org/thunderdog/challegram/U.java
+--- a/app/src/main/java/org/thunderdog/challegram/U.java
++++ b/app/src/main/java/org/thunderdog/challegram/U.java
+@@ -109,9 +109,6 @@ import androidx.media3.extractor.DefaultExtractorsFactory;
+ import androidx.media3.extractor.ExtractorInput;
+ import androidx.recyclerview.widget.RecyclerView;
+ 
+-import com.google.android.gms.common.ConnectionResult;
+-import com.google.android.gms.common.GoogleApiAvailability;
+-
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.config.Config;
+ import org.thunderdog.challegram.config.Device;
+@@ -916,17 +913,6 @@ public class U {
+     return new ProgressiveMediaSource.Factory(new TdlibDataSource.Factory(accountId)).createMediaSource(newMediaItem(TdlibDataSource.UriFactory.create(accountId, fileId)));
+   }
+ 
+-  public static boolean isGooglePlayServicesAvailable (Context context) {
+-    try {
+-      if (context != null && Config.GCM_ENABLED) {
+-        GoogleApiAvailability googleApiAvailability = GoogleApiAvailability.getInstance();
+-        int resultCode = googleApiAvailability.isGooglePlayServicesAvailable(context);
+-        return resultCode == ConnectionResult.SUCCESS;
+-      }
+-    } catch (Throwable ignored) { }
+-    return false;
+-  }
+-
+   @SuppressWarnings("deprecation")
+   public static boolean isAirplaneModeOn () {
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/config/Config.java b/app/src/main/java/org/thunderdog/challegram/config/Config.java
+--- a/app/src/main/java/org/thunderdog/challegram/config/Config.java
++++ b/app/src/main/java/org/thunderdog/challegram/config/Config.java
+@@ -165,7 +165,7 @@ public class Config {
+   public static final boolean SERVICES_ENABLED = true; // !BuildConfig.DEBUG;
+ 
+   public static final boolean PIN_BITMAP_ENABLED = Build.VERSION.SDK_INT < Build.VERSION_CODES.M && Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB;
+-  public static final boolean GCM_ENABLED = true;
++  public static final boolean GCM_ENABLED = false;
+ 
+   public static final boolean ALLOW_SYSTEM_EMOJI = BuildConfig.DEBUG;
+ 
+@@ -307,8 +307,7 @@ public class Config {
+   public static final boolean SHOW_COPY_REPORT_DETAILS_IN_SETTINGS = BuildConfig.EXPERIMENTAL;
+ 
+   public static final boolean FORCE_DISABLE_NOTIFICATIONS =
+-    BuildConfig.EXPERIMENTAL && !BuildConfig.DEBUG && !ENABLE_TEST_HOOKS &&
+-    !BuildConfig.FIREBASE_MESSAGING_ENABLED;
++    BuildConfig.EXPERIMENTAL && !BuildConfig.DEBUG && !ENABLE_TEST_HOOKS;
+ 
+   public static final int MINIMUM_CALL_CONTACTS_SUGGESTIONS = 3;
+ 
+diff --git a/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt b/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt
+@@ -0,0 +1,19 @@
++package org.thunderdog.challegram.push
++
++import android.content.Context
++import tgx.bridge.DeviceTokenRetriever
++import tgx.bridge.PushManagerBridge
++import tgx.bridge.TokenRetrieverListener
++
++class NoPushDeviceTokenRetriever : DeviceTokenRetriever("none") {
++  override fun isAvailable(context: Context): Boolean = false
++
++  override fun performInitialization(context: Context): Boolean {
++    PushManagerBridge.log("Push notifications are disabled (FOSS build without Firebase Cloud Messaging).")
++    return false
++  }
++
++  override fun fetchDeviceToken(context: Context, listener: TokenRetrieverListener) {
++    listener.onTokenRetrievalError("NO_PUSH_SERVICE", null)
++  }
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -6256,8 +6256,6 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+     String safetyNetApiKey = safetyNetApiKey();
+     if (StringUtils.isEmpty(safetyNetApiKey)) {
+       TDLib.Tag.safetyNet("Ignoring Firebase authentication, because SafetyNet API_KEY is unset");
+-    } else if (Config.REQUIRE_FIREBASE_SERVICES_FOR_SAFETYNET && !U.isGooglePlayServicesAvailable(context)) {
+-      TDLib.Tag.safetyNet("Ignoring Firebase authentication, because Firebase services are unavailable");
+     } else {
+       TDLib.Tag.safetyNet("Enabling Firebase authentication for the next request");
+       firebaseAuthenticationSettings = new TdApi.FirebaseAuthenticationSettingsAndroid();
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
+@@ -1900,7 +1900,7 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
+       }
+       return;
+     }
+-    if (!BuildConfig.FIREBASE_MESSAGING_ENABLED) {
++    if (BuildConfig.EXPERIMENTAL) {
+       setTokenState(TokenState.ERROR, EXPERIMENTAL_BUILD_ERROR, null);
+       if (after != null) {
+         after.runWithBool(false);
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibNotificationManager.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibNotificationManager.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibNotificationManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibNotificationManager.java
+@@ -628,7 +628,6 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
+   public boolean hasLocalNotificationProblem () {
+     return areNotificationsBlockedGlobally() || areNotificationsBlocked(scopePrivate()) ||
+       areNotificationsBlocked(scopeGroup()) || areNotificationsBlocked(scopeChannel()) ||
+-      !hasRemotePushService() ||
+       tdlib.notifications().getNotificationBlockStatus() == TdlibNotificationManager.Status.ACCOUNT_NOT_SELECTED;
+   }
+ 
+@@ -771,12 +770,13 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
+     }
+     boolean hasPushServices = hasRemotePushService();
+     if (!hasPushServices) {
+-      // Sync matters only when push service (firebase, hms, ...) unavailable
++      // No remote push service (Firebase, HMS, ...) available. The SyncAdapter provides
++      // background delivery via polling, so account sync must be enabled for it to work.
+       if (isSyncDisabledGlobally())
+         return Status.DISABLED_SYNC;
+       if (isSyncDisabledForApp())
+         return Status.DISABLED_APP_SYNC;
+-      return Status.PUSH_SERVICE_MISSING;
++      // Sync enabled: polling is functional. Fall through to the regular problem checks.
+     }
+     if (!isCall) {
+       if (tdlib.settings().hasNotificationProblems()) {
+@@ -787,7 +787,7 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
+         return Status.ACCOUNT_NOT_SELECTED;
+       }
+     }
+-    if (tdlib.context().getTokenState() == TdlibManager.TokenState.ERROR)
++    if (hasPushServices && tdlib.context().getTokenState() == TdlibManager.TokenState.ERROR)
+       return Status.PUSH_SERVICE_ERROR;
+     return Status.NOT_BLOCKED;
+   }
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
+@@ -4767,9 +4767,6 @@ public class TdlibUi extends Handler {
+   // Map
+ 
+   public boolean openMap (TdlibDelegate context, MapController.Args args) {
+-    if (!U.isGooglePlayServicesAvailable(context.context())) {
+-      return Intents.openMap(args.latitude, args.longitude, args.title, args.address);
+-    }
+     MapController<?,?> c = MapControllerFactory.newMapController(context.context(), context.tdlib());
+     c.setArguments(args);
+     context.context().navigation().navigateTo(c);
+diff --git a/build.gradle.kts b/build.gradle.kts
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -2,7 +2,6 @@
+ 
+ plugins {
+   id("java-toolchain-convention")
+-  alias(libs.plugins.google.services) apply false
+   alias(libs.plugins.androidx.baselineprofile) apply false
+ }
+ 
+diff --git a/buildSrc/src/main/kotlin/Config.kt b/buildSrc/src/main/kotlin/Config.kt
+--- a/buildSrc/src/main/kotlin/Config.kt
++++ b/buildSrc/src/main/kotlin/Config.kt
+@@ -93,8 +93,6 @@ data class ApplicationConfig(
+ 
+   val isExperimentalBuild: Boolean,
+   val isHuaweiBuild: Boolean,
+-  val googleServicesFile: String?,
+-  val useLegacyFcmToken: Boolean,
+   val forceOptimize: Boolean,
+   val doNotObfuscate: Boolean,
+   val build: BuildVersions,
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/GoogleServices.kt b/buildSrc/src/main/kotlin/tgx/gradle/GoogleServices.kt
+deleted file mode 100644
+--- a/buildSrc/src/main/kotlin/tgx/gradle/GoogleServices.kt
++++ /dev/null
+@@ -1,56 +0,0 @@
+-/*
+- * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
+- *
+- * File created on 04/11/2026, 21:40.
+- */
+-package tgx.gradle
+-
+-import kotlinx.serialization.json.Json
+-import kotlinx.serialization.json.JsonObject
+-import kotlinx.serialization.json.jsonArray
+-import kotlinx.serialization.json.jsonObject
+-import kotlinx.serialization.json.jsonPrimitive
+-import java.io.File
+-
+-private fun googleServicesClient(json: JsonObject, applicationId: String): JsonObject? =
+-  json["client"]!!.jsonArray.map { it.jsonObject }
+-    .firstOrNull {
+-      val info = it["client_info"]!!.jsonObject["android_client_info"]!!.jsonObject
+-      info["package_name"]!!.jsonPrimitive.content == applicationId
+-    }
+-
+-fun hasGoogleServicesClient(file: File, applicationId: String): Boolean =
+-  file.exists() &&
+-    googleServicesClient(Json.parseToJsonElement(file.readText()).jsonObject, applicationId) != null
+-
+-fun googleServicesValues(file: File, applicationId: String): Map<String, String> {
+-  val json = Json.parseToJsonElement(file.readText()).jsonObject
+-  val project = json["project_info"]!!.jsonObject
+-  val client = googleServicesClient(json, applicationId)
+-    ?: fatal("${file.path} has no client of $applicationId")
+-  val clientInfo = client["client_info"]!!.jsonObject
+-  val apiKey = client["api_key"]!!.jsonArray.first().jsonObject["current_key"]!!
+-    .jsonPrimitive.content
+-  return buildMap {
+-    put("google_app_id", clientInfo["mobilesdk_app_id"]!!.jsonPrimitive.content)
+-    put("gcm_defaultSenderId", project["project_number"]!!.jsonPrimitive.content)
+-    put("google_api_key", apiKey)
+-    put("google_crash_reporting_api_key", apiKey)
+-    put("project_id", project["project_id"]!!.jsonPrimitive.content)
+-    project["firebase_url"]?.jsonPrimitive?.content?.let {
+-      put("firebase_database_url", it)
+-    }
+-    project["storage_bucket"]?.jsonPrimitive?.content?.let {
+-      put("google_storage_bucket", it)
+-    }
+-  }
+-}
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/plugin/AppConfigurationPlugin.kt b/buildSrc/src/main/kotlin/tgx/gradle/plugin/AppConfigurationPlugin.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/plugin/AppConfigurationPlugin.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/plugin/AppConfigurationPlugin.kt
+@@ -47,9 +47,6 @@ open class AppConfigurationPlugin : Plugin<Project> {
+       parameters.defaults.set(
+         project.isolated.rootProject.projectDirectory.file("local.properties.sample")
+       )
+-      parameters.useLegacyFcmToken.set(
+-        project.providers.gradleProperty("fcm.use_legacy_token")
+-      )
+     })
+ 
+     val useLegacyNdk = project.gradleFlag("useLegacyNdk")
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+@@ -4,7 +4,6 @@ import ApplicationConfig
+ import BuildVersions
+ import PullRequest
+ import org.gradle.api.file.RegularFileProperty
+-import org.gradle.api.provider.Property
+ import org.gradle.api.provider.ValueSource
+ import org.gradle.api.provider.ValueSourceParameters
+ import tgx.gradle.fatal
+@@ -25,7 +24,6 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+     val version: RegularFileProperty
+     val properties: RegularFileProperty
+     val defaults: RegularFileProperty
+-    val useLegacyFcmToken: Property<String>
+   }
+ 
+   override fun obtain(): ApplicationConfig {
+@@ -89,11 +87,6 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+         isExperimentalBuild,
+       isHuaweiBuild =
+         applicationExtension == "hms",
+-      googleServicesFile =
+-        properties.getProperty("google_services.file", "").takeIf { it.isNotEmpty() },
+-      useLegacyFcmToken =
+-        (parameters.useLegacyFcmToken.orNull ?: properties.getProperty("fcm.use_legacy_token"))
+-          ?.toBoolean() ?: false,
+       forceOptimize =
+         properties.getProperty("app.forceoptimize")?.toBoolean() ?: false,
+       doNotObfuscate =
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/task/ValidateApiTokensTask.kt b/buildSrc/src/main/kotlin/tgx/gradle/task/ValidateApiTokensTask.kt
+deleted file mode 100644
+--- a/buildSrc/src/main/kotlin/tgx/gradle/task/ValidateApiTokensTask.kt
++++ /dev/null
+@@ -1,55 +0,0 @@
+-/*
+- * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
+- *
+- * File created on 19/06/2022, 02:06.
+- */
+-package tgx.gradle.task
+-
+-import kotlinx.serialization.json.Json
+-import kotlinx.serialization.json.jsonArray
+-import kotlinx.serialization.json.jsonObject
+-import kotlinx.serialization.json.jsonPrimitive
+-import org.gradle.api.DefaultTask
+-import org.gradle.api.file.RegularFileProperty
+-import org.gradle.api.provider.Property
+-import org.gradle.api.tasks.*
+-
+-@CacheableTask
+-abstract class ValidateApiTokensTask : DefaultTask() {
+-  @get:Input
+-  abstract val applicationId: Property<String>
+-
+-  @get:InputFile
+-  @get:PathSensitive(PathSensitivity.RELATIVE)
+-  abstract val googleServicesJson: RegularFileProperty
+-
+-  @TaskAction
+-  fun validateGoogleServicesJsonFile () {
+-    val appId = applicationId.get()
+-    val json = googleServicesJson.get().asFile.readText()
+-    val googleServices = Json.parseToJsonElement(json)
+-    var foundPackageName: String? = null
+-    googleServices.jsonObject["client"]!!.jsonArray.filter {
+-      // client_info.android_client_info.package_name
+-      val clientInfo = it.jsonObject["client_info"]!!.jsonObject
+-      val googleAppId = clientInfo["mobilesdk_app_id"]!!.jsonPrimitive.content
+-      val clientInfoPackage = clientInfo["android_client_info"]!!.jsonObject["package_name"]!!.jsonPrimitive.content
+-      foundPackageName = clientInfoPackage
+-      clientInfoPackage == appId && (googleAppId != "1:1037154859800:android:683d617a5fe76437" || clientInfoPackage == "org.thunderdog.challegram")
+-    }.ifEmpty {
+-      error(
+-        "google_services.json is not updated for $appId package. Found: $foundPackageName. " +
+-        "Notifications in the app won't work without properly updating it."
+-      )
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -17,8 +17,6 @@ androidx-interpolator = "1.0.0"
+ 
+ google-zxing = "3.6.0"
+ 
+-google-services-plugin = "4.6.0"
+-
+ huawei-agcp = "1.9.6.300"
+ huawei-hms = "6.13.0.301"
+ 
+@@ -69,11 +67,7 @@ androidx-tracing-latest = "2.0.5"
+ androidx-palette-latest = "1.1.0"
+ androidx-credentials-latest = "1.6.0"
+ 
+-firebase-messaging-latest = "26.0.3"
+-
+ google-play-billing-latest = "9.2.1"
+-google-play-services-base-latest = "18.11.1"
+-google-play-services-basement-latest = "18.12.1"
+ 
+ osmdroid = "6.1.20"
+ 
+@@ -84,12 +78,6 @@ androidx-work-marshmallow = "2.11.2" # 2.12.0+ requires minSdk 24
+ androidx-camera-marshmallow = "1.6.2" # 1.7.0+ requires minSdk 24
+ androidx-webkit-marshmallow = "1.15.0" # 1.16.0+ requires minSdk 24
+ 
+-firebase-messaging-marshmallow = "25.1.3"
+-
+-
+-google-play-services-base-marshmallow = "18.10.1"
+-google-play-services-basement-marshmallow = "18.11.0"
+-
+ # lollipop
+ 
+ androidx-core-lollipop = "1.17.0"
+@@ -100,11 +88,7 @@ androidx-webkit-lollipop = "1.14.0" # 1.15.0+ requires minSdk 23
+ androidx-media-lollipop = "1.8.0" # 1.9.0+ requires minSdk 23
+ androidx-tracing-lollipop = "1.3.0" # 2.0.0+ requires minSdk 24
+ 
+-firebase-messaging-lollipop = "24.1.2" # 25.0.0+ requires minSdk 23
+-
+ google-play-billing-lollipop = "8.0.0" # 9.1.0+ requires minSdk 23
+-google-play-services-base-lollipop = "18.7.2" # 18.8.0+ requires minSdk 23
+-google-play-services-basement-lollipop = "18.7.1" # 18.7.2 was not released
+ 
+ # legacy
+ 
+@@ -125,10 +109,6 @@ androidx-media-legacy = "1.2.1" # 1.3.0+ requires minSdk 19, 1.5.0+ requires min
+ androidx-tracing-legacy = "1.2.0" # 2.0.0+ requires minSdk 24
+ androidx-palette-legacy = "1.0.0" # 1.1.0 requires minSdk 23
+ 
+-firebase-messaging-legacy = "22.0.0" # 23.0.0+ requires minSdk 19
+-
+-google-play-services-base-legacy = "17.6.0" # 18.0.0+ requires minSdk 21
+-
+ [libraries]
+ desugaring = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugaring" }
+ androidx-multidex = { module = "androidx.multidex:multidex", version.ref = "androidx-multidex" }
+@@ -232,27 +212,12 @@ androidx-media-effect-legacy = { module = "androidx.media3:media3-effect", versi
+ androidx-media-effect-lollipop = { module = "androidx.media3:media3-effect", version.ref = "androidx-media-lollipop" }
+ androidx-media-effect-latest = { module = "androidx.media3:media3-effect", version.ref = "androidx-media-latest" }
+ 
+-google-firebase-messaging-legacy = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging-legacy" }
+-google-firebase-messaging-lollipop = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging-lollipop" }
+-google-firebase-messaging-marshmallow = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging-marshmallow" }
+-google-firebase-messaging-latest = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging-latest" }
+-
+ google-zxing-core = { module = "com.google.zxing:core", version.ref = "google-zxing" }
+ 
+ google-play-billing-latest = { module = "com.android.billingclient:billing-ktx", version.ref = "google-play-billing-latest" }
+ google-play-billing-lollipop = { module = "com.android.billingclient:billing-ktx", version.ref = "google-play-billing-lollipop" }
+ 
+ 
+-google-play-services-base-legacy = { module = "com.google.android.gms:play-services-base", version.ref = "google-play-services-base-legacy" }
+-google-play-services-base-lollipop = { module = "com.google.android.gms:play-services-base", version.ref = "google-play-services-base-lollipop" }
+-google-play-services-base-marshmallow = { module = "com.google.android.gms:play-services-base", version.ref = "google-play-services-base-marshmallow" }
+-google-play-services-base-latest = { module = "com.google.android.gms:play-services-base", version.ref = "google-play-services-base-latest" }
+-
+-google-play-services-basement-legacy = { module = "com.google.android.gms:play-services-basement", version.ref = "google-play-services-base-legacy" }
+-google-play-services-basement-lollipop = { module = "com.google.android.gms:play-services-basement", version.ref = "google-play-services-basement-lollipop" }
+-google-play-services-basement-marshmallow = { module = "com.google.android.gms:play-services-basement", version.ref = "google-play-services-basement-marshmallow" }
+-google-play-services-basement-latest = { module = "com.google.android.gms:play-services-basement", version.ref = "google-play-services-basement-latest" }
+-
+ osmdroid = { module = "org.osmdroid:osmdroid-android", version.ref = "osmdroid" }
+ 
+ huawei-agconnect = { module = "com.huawei.agconnect:agcp", version.ref = "huawei-agcp" }
+@@ -298,9 +263,7 @@ android-application = { id = "com.android.application", version.ref = "android-g
+ android-library = { id = "com.android.library", version.ref = "android-gradle-plugin" }
+ android-test = { id = "com.android.test", version.ref = "android-gradle-plugin" }
+ 
+-google-services = { id = "com.google.gms.google-services", version.ref = "google-services-plugin" }
+-
+ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+ kotlin-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+ 
+-androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "androidx-baselineprofile" }
+\ No newline at end of file
++androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "androidx-baselineprofile" }
+diff --git a/local.properties.sample b/local.properties.sample
+--- a/local.properties.sample
++++ b/local.properties.sample
+@@ -16,9 +16,6 @@ rust.dir=
+ # Location of the MSYS2. This is only used on Windows.
+ msys2.dir=
+ 
+-## Path to a google-services.json used instead of the one in the repository
+-google_services.file=
+-
+ ## Package name
+ app.id=org.example.tgx
+ 
