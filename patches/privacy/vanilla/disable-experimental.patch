@@ -1,0 +1,16 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Always disable experimental mode
+---
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+@@ -36,8 +36,3 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+     val applicationId = "io.github.gmankab.kaifogramx"
+-    val isExampleBuild = applicationId.matches(Regex(
+-      "^(?:com|org)\\.example(?:\\.[a-z]+)+$"
+-    ))
+-    val isExperimentalBuild =
+-      isExampleBuild ||
+-      properties.getProperty("app.experimental", "false") == "true"
++    val isExperimentalBuild = false
+     val applicationExtension = getOrDefault(properties, "tgx.extension", defaults).also {

@@ -1,0 +1,310 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] remove telemetry: crash
+
+disable crash reports upload and store them locally
+
+patch crash reports to never collect this data:
+
+* pkgid
+* digital signature
+* cpu architecture
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
+@@ -39,7 +39,6 @@ import org.thunderdog.challegram.R;
+ import org.thunderdog.challegram.TDLib;
+ import org.thunderdog.challegram.U;
+ import org.thunderdog.challegram.config.Config;
+-import org.thunderdog.challegram.core.Background;
+ import org.thunderdog.challegram.core.BaseThread;
+ import org.thunderdog.challegram.core.Lang;
+ import org.thunderdog.challegram.core.WatchDog;
+@@ -377,7 +376,7 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
+       if (verbosityLevel == 0) {
+         Crash.Builder b = new Crash.Builder()
+           .message(StringUtils.isEmpty(errorMessage) ? "empty" : errorMessage)
+-          .flags(Crash.Flags.SOURCE_TDLIB | Crash.Flags.SAVE_APPLICATION_LOG_EVENT);
++          .flags(Crash.Flags.SOURCE_TDLIB);
+         Settings.instance().storeCrash(b);
+       }
+     });
+@@ -400,7 +399,6 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
+     onUiStateChanged(UI.getUiState());
+
+     checkDeviceToken();
+-    saveCrashes();
+   }
+
+   public DateManager dateManager () {
+@@ -1986,7 +1984,6 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
+   }
+
+   private static final String JOB_TYPE_EVENT_REPORT = "event";
+-  private static final String JOB_TYPE_CRASH_REPORT = "crash";
+
+   private void reportEvent (String type, Map<String, Object> event) {
+     AppBuildInfo appBuildInfo = Settings.instance().getCurrentBuildInformation();
+@@ -2006,56 +2003,6 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
+     });
+   }
+
+-  public void saveCrashes () {
+-    final List<Crash> savingCrashes = Settings.instance().getCrashesToSave();
+-    if (savingCrashes == null || savingCrashes.isEmpty())
+-      return;
+-    Background.instance().post(() -> {
+-      final Tdlib tdlib = serviceTdlib();
+-      final String deviceId = Settings.instance().crashDeviceId();
+-      tdlib.awaitConnection(() -> {
+-        AtomicInteger pendingRequests = new AtomicInteger();
+-        Runnable check = () -> {
+-          synchronized (pendingRequests) {
+-            if (pendingRequests.get() != 0)
+-              return;
+-          }
+-          tdlib.decrementJobReferenceCount(JOB_TYPE_CRASH_REPORT);
+-        };
+-        boolean isEmpty = true;
+-        for (Crash crash : savingCrashes) {
+-          TdApi.SaveApplicationLogEvent saveFunction = crash.toSaveFunction(deviceId);
+-          if (saveFunction != null) {
+-            if (isEmpty) {
+-              isEmpty = false;
+-              tdlib.incrementJobReferenceCount(JOB_TYPE_CRASH_REPORT);
+-            }
+-            synchronized (pendingRequests) {
+-              pendingRequests.incrementAndGet();
+-            }
+-            TDLib.Tag.td_init("Reporting crash %d: %s", crash.id, saveFunction);
+-            tdlib.send(saveFunction, (ok, error) -> {
+-              if (error != null) {
+-                TDLib.Tag.td_init("Can't report crash %d: %s", crash.id, TD.toErrorString(error));
+-              } else {
+-                Settings.instance().markCrashAsSaved(crash);
+-              }
+-              synchronized (pendingRequests) {
+-                pendingRequests.decrementAndGet();
+-              }
+-              check.run();
+-            });
+-          } else {
+-            Settings.instance().markCrashAsSaved(crash);
+-          }
+-        }
+-        if (!isEmpty) {
+-          check.run();
+-        }
+-      });
+-    });
+-  }
+-
+   // Account list
+
+   private final ArrayList<TdlibAccount> activeAccounts = new ArrayList<>();
+diff --git a/app/src/main/java/org/thunderdog/challegram/ui/SettingsBugController.java b/app/src/main/java/org/thunderdog/challegram/ui/SettingsBugController.java
+--- a/app/src/main/java/org/thunderdog/challegram/ui/SettingsBugController.java
++++ b/app/src/main/java/org/thunderdog/challegram/ui/SettingsBugController.java
+@@ -964,10 +964,6 @@ public class SettingsBugController extends RecyclerViewController<SettingsBugCon
+           items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+           items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_test_recovery, 0, "Crash & enter recovery (uncaught exception)", false).setData(new Crash.Builder("Test error", Thread.currentThread(), Log.generateException())));
+           items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+-          items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_test_recovery, 0, "Crash & save server log event (tdlib error)", false).setData(
+-            new Crash.Builder("test tdlib fatal error message").flags(Crash.Flags.SOURCE_TDLIB | Crash.Flags.SAVE_APPLICATION_LOG_EVENT)
+-          ));
+-          items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+           items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_test_recovery_tdlib, 0, "Crash & enter recovery mode (TDLib error)", false));
+           items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+           items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_test_recovery_tdlib, 0, "Crash & enter recovery mode (disk full)", false).setStringValue("database or disk is full"));
+diff --git a/app/src/main/java/org/thunderdog/challegram/unsorted/Settings.java b/app/src/main/java/org/thunderdog/challegram/unsorted/Settings.java
+--- a/app/src/main/java/org/thunderdog/challegram/unsorted/Settings.java
++++ b/app/src/main/java/org/thunderdog/challegram/unsorted/Settings.java
+@@ -6786,59 +6786,6 @@ public class Settings {
+     }
+   }
+
+-  public void markCrashAsSaved (Crash info) {
+-    setCrashFlag(info, Crash.Flags.APPLICATION_LOG_EVENT_SAVED, true);
+-  }
+-
+-  public @Nullable List<Crash> getCrashesToSave () {
+-    final long lastCrashId = getLastCrashId();
+-    if (lastCrashId < 0)
+-      return null;
+-
+-    final long currentInstallationId = getCurrentBuildInformation().getInstallationId();
+-    List<Crash> result = null;
+-
+-    AppBuildInfo crashedBuildInfo = null;
+-
+-    for (long crashId = lastCrashId; crashId >= 0; crashId--) {
+-      final String keyPrefix = makeCrashPrefix(crashId);
+-      @Crash.Flags int flags = Crash.restoreFlags(pmc, keyPrefix);
+-      final long crashedInstallationId = Crash.restoreInstallationId(pmc, keyPrefix);
+-      if (crashedInstallationId != currentInstallationId) {
+-        if (crashedBuildInfo == null || crashedInstallationId != crashedBuildInfo.getInstallationId()) {
+-          crashedBuildInfo = getBuildInformation(crashedInstallationId);
+-        }
+-        // Forget about crashes from previously installed versions, except if it's the same TDLib commit
+-        String crashedTdlibCommit = crashedBuildInfo != null ? crashedBuildInfo.getTdlibCommitFull() : null;
+-        if (StringUtils.isEmpty(crashedTdlibCommit) ||
+-          !crashedTdlibCommit.equalsIgnoreCase(getCurrentBuildInformation().getTdlibCommitFull()) ||
+-          !BitwiseUtils.hasFlag(flags, Crash.Flags.SOURCE_TDLIB | Crash.Flags.SOURCE_TDLIB_PARAMETERS)) {
+-          break;
+-        }
+-      }
+-      if (!BitwiseUtils.hasFlag(flags, Crash.Flags.SAVE_APPLICATION_LOG_EVENT)) {
+-        continue;
+-      }
+-      if (BitwiseUtils.hasFlag(flags, Crash.Flags.APPLICATION_LOG_EVENT_SAVED)) {
+-        break;
+-      }
+-      Crash crash = getCrash(crashId, false);
+-      if (crash != null) {
+-        if (result == null) {
+-          result = new ArrayList<>();
+-        }
+-        result.add(crash);
+-      }
+-    }
+-
+-    if (result != null) {
+-      // Sort crashes from older to newer
+-      Collections.reverse(result);
+-    }
+-
+-    return result;
+-  }
+-
+   public Crash getCrash (long crashId, boolean forApplicationStart) {
+     if (crashId < 0)
+       return null;
+diff --git a/app/src/main/java/org/thunderdog/challegram/util/Crash.java b/app/src/main/java/org/thunderdog/challegram/util/Crash.java
+--- a/app/src/main/java/org/thunderdog/challegram/util/Crash.java
++++ b/app/src/main/java/org/thunderdog/challegram/util/Crash.java
+@@ -20,25 +20,18 @@ import androidx.annotation.IntDef;
+ import androidx.annotation.Nullable;
+ import androidx.annotation.StringDef;
+
+-import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.BuildConfig;
+ import org.thunderdog.challegram.Log;
+-import org.thunderdog.challegram.U;
+ import org.thunderdog.challegram.telegram.TdlibAccount;
+-import org.thunderdog.challegram.telegram.TdlibManager;
+-import org.thunderdog.challegram.unsorted.AppContext;
+ import org.thunderdog.challegram.unsorted.AppState;
+
+ import java.lang.annotation.Retention;
+ import java.lang.annotation.RetentionPolicy;
+-import java.util.LinkedHashMap;
+-import java.util.Map;
+ import java.util.concurrent.TimeUnit;
+
+ import me.vkryl.core.BitwiseUtils;
+ import me.vkryl.core.StringUtils;
+ import me.vkryl.leveldb.LevelDB;
+-import tgx.td.JSON;
+ import tgx.td.Td;
+
+ public class Crash {
+@@ -49,8 +42,6 @@ public class Crash {
+     Flags.SOURCE_TDLIB,
+     Flags.SOURCE_TDLIB_PARAMETERS,
+     Flags.SOURCE_UNCAUGHT_EXCEPTION,
+-    Flags.SAVE_APPLICATION_LOG_EVENT,
+-    Flags.APPLICATION_LOG_EVENT_SAVED,
+   })
+   public @interface Flags {
+     int
+@@ -58,9 +49,7 @@ public class Crash {
+       INTERACTED = 1 << 1, // User interacted with the recovery screen. Giving him an ability to set-up everything properly.
+       SOURCE_TDLIB = 1 << 2, // Crash originally came from TDLib
+       SOURCE_TDLIB_PARAMETERS = 1 << 3, // Crash originally came from TDLib setTdlibParameters
+-      SOURCE_UNCAUGHT_EXCEPTION = 1 << 4,
+-      SAVE_APPLICATION_LOG_EVENT = 1 << 5, // Crash has to be sent through saveApplicationLogEvent
+-      APPLICATION_LOG_EVENT_SAVED = 1 << 6; // Crash sent through saveApplicationLogEvent
++      SOURCE_UNCAUGHT_EXCEPTION = 1 << 4;
+   }
+
+   @Retention(RetentionPolicy.SOURCE)
+@@ -148,10 +137,6 @@ public class Crash {
+     return false;
+   }
+
+-  public boolean isTdlibLogicError () {
+-    return BitwiseUtils.hasFlag(flags, Flags.SOURCE_TDLIB | Flags.SOURCE_TDLIB_PARAMETERS);
+-  }
+-
+   public boolean shouldShowAtApplicationStart () {
+     if (appVersionCode != BuildConfig.ORIGINAL_VERSION_CODE || BitwiseUtils.hasFlag(flags, Flags.RESOLVED)) {
+       // User has installed a new APK or pressed "Launch App". Forgetting the last error.
+@@ -196,68 +181,6 @@ public class Crash {
+     return Type.UNKNOWN;
+   }
+
+-  private String getStringType () {
+-    switch (getType()) {
+-      case Type.TDLIB_DATABASE_BROKEN:
+-        return "db_corrupted";
+-      case Type.TDLIB_EXTERNAL_ERROR:
+-        return "external_error";
+-      case Type.DISK_FULL:
+-        return "disk_full";
+-      case Type.TDLIB:
+-        return "tdlib_fatal_error";
+-      case Type.TDLIB_INITIALIZATION_FAILURE:
+-        return "tdlib_init_failed";
+-      case Type.UNCAUGHT_EXCEPTION:
+-        return "uncaught_exception";
+-      case Type.UNKNOWN:
+-        break;
+-    }
+-    return "unknown_error";
+-  }
+-
+-  public @Nullable TdApi.SaveApplicationLogEvent toSaveFunction (final String crashDeviceId) {
+-    if (appBuildInfo == null) {
+-      // do not allow saving application event if we don't know anything about crashed build
+-      return null;
+-    }
+-    String type = getStringType();
+-    if (isTdlibLogicError() && !(StringUtils.isEmpty(appBuildInfo.getTdlibCommitFull()) && StringUtils.isEmpty(appBuildInfo.getTdlibVersion()))) {
+-      if (!StringUtils.isEmpty(appBuildInfo.getTdlibVersion())) {
+-        type += "_" + appBuildInfo.getTdlibVersion();
+-      }
+-      if (!StringUtils.isEmpty(appBuildInfo.getTdlibCommitFull())) {
+-        type += "_" + appBuildInfo.tdlibCommit();
+-      }
+-    }
+-    return new TdApi.SaveApplicationLogEvent(type, appBuildInfo.maxCommitDate(), toJsonData(crashDeviceId));
+-  }
+-
+-  public TdApi.JsonValue toJsonData (final String crashDeviceId) {
+-    return JSON.toObject(toMap(crashDeviceId));
+-  }
+-
+-  public Map<String, Object> toMap (final String crashDeviceId) {
+-    Map<String, Object> result = new LinkedHashMap<>();
+-    result.put("message", message);
+-    if (runningTdlibCount != RUNNING_TDLIB_COUNT_UNKNOWN) {
+-      result.put("running_tdlib_count", runningTdlibCount);
+-    }
+-    result.put("date", date);
+-    result.put("uptime", uptime);
+-    result.put("sdk", sdkVersion);
+-    if (appBuildInfo != null) {
+-      result.put("app", appBuildInfo.toMap());
+-    }
+-    result.put("cpu", U.getCpuArchitecture());
+-    result.put("crash_id", id);
+-    result.put("package_id", AppContext.get().getPackageName());
+-    result.put("device", TdlibManager.deviceInformation());
+-    result.put("fingerprint", U.getApkFingerprint("SHA1"));
+-    result.put("device_id", crashDeviceId);
+-    return result;
+-  }
+-
+   public void saveTo (LevelDB pmc, String keyPrefix) {
+     pmc.putInt(keyPrefix + CacheKey.APP_VERSION_CODE, appVersionCode);
+     pmc.putInt(keyPrefix + CacheKey.SDK_VERSION, sdkVersion);
