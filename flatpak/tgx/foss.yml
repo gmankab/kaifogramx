@@ -1,0 +1,37 @@
+- type: patch
+  use-git: true
+  paths:
+    - ../../patches/foss/upstream/kill-keystore-signing.patch
+    - ../../patches/foss/edited/etc/1-remove-recaptcha.patch
+    - ../../patches/foss/edited/etc/2-remove-play-integrity.patch
+    - ../../patches/foss/edited/etc/3-remove-safetynet.patch
+    - ../../patches/foss/upstream/kill-in-app-updates.patch
+    - ../../patches/foss/upstream/kill-ml-kit.patch
+    - ../../patches/foss/upstream/kill-google-location-services.patch
+- type: patch
+  use-git: true
+  # The legacy reCAPTCHA version changes the context above the map versions.
+  options: [-C2]
+  path: ../../patches/foss/upstream/replace-google-maps-with-osmdroid.patch
+- type: patch
+  use-git: true
+  paths:
+    - ../../patches/foss/edited/firebase/1-remove-firebase-listeners.patch
+    - ../../patches/foss/edited/firebase/2-remove-firebase-push-provider.patch
+    - ../../patches/foss/edited/firebase/3-degoogle-notifications.patch
+    - ../../patches/foss/edited/firebase/4-remove-firebase-and-play-services-checks.patch
+    - ../../patches/foss/edited/firebase/5-remove-firebase-validation.patch
+    - ../../patches/foss/edited/firebase/6-remove-firbase-installation-id.patch
+    - ../../patches/foss/edited/firebase/7-remove-google-services.patch
+    - ../../patches/foss/edited/firebase/8-remove-firbase-dependencies.patch
+- type: patch
+  use-git: true
+  # The reCAPTCHA versions change the lines above the billing versions.
+  # HMS still sees the original TGX build flags and API settings.
+  options: [-C1]
+  paths:
+    - ../../patches/foss/upstream/kill-play-billing.patch
+    - ../../patches/foss/upstream/kill-huawei-hms-push-support.patch
+- type: patch
+  use-git: true
+  path: ../../patches/foss/upstream/kill-prebuilts.patch

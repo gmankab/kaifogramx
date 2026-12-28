@@ -1,0 +1,20 @@
+- type: patch
+  path: ../../patches/webrtc/linux-cpu-detection.patch
+  dest: app/jni/tgvoip/third_party/webrtc
+- type: patch
+  use-git: true
+  path: ../../patches/other/branding.patch
+- type: patch
+  paths:
+    - ../../patches/penguinization/tdlib-visibility.patch
+    - ../../patches/penguinization/local-properties.patch
+    - ../../patches/penguinization/aapt2.patch
+    - ../../patches/penguinization/ndk-r31.patch
+    - ../../patches/penguinization/ffmpeg-clang.patch
+    - ../../patches/penguinization/vp9-neon.patch
+    - ../../patches/penguinization/cpu-features.patch
+    - ../../patches/penguinization/native-tlottie.patch
+    - ../../patches/penguinization/system-media.patch
+    - ../../patches/penguinization/system-libsrtp.patch
+    - ../../patches/penguinization/apk-excludes.patch
+    - ../../patches/penguinization/no-play-auth.patch

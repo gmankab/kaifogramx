@@ -1,0 +1,19 @@
+- type: patch
+  use-git: true
+  paths:
+    - ../../patches/privacy/vanilla/disable-experimental.patch
+    - ../../patches/privacy/vanilla/vanilla-api-credentials.patch
+    - ../../patches/privacy/vanilla/spoof-telemetry-pkgid.patch
+    - ../../patches/privacy/vanilla/remove-telemetry-signature.patch
+    - ../../patches/privacy/vanilla/spoof-telemetry-installer.patch
+    - ../../patches/privacy/vanilla/spoof-telemetry-git-metadata.patch
+    - ../../patches/privacy/vanilla/remove-telemetry-crash.patch
+    - ../../patches/privacy/vanilla/remove-telemetry-debugbuild.patch
+    - ../../patches/privacy/vanilla/spoof-telemetry-app-version.patch
+    - ../../patches/privacy/vanilla/remove-telemetry-push-service.patch
+    - ../../patches/privacy/vanilla/remove-telemetry-emulator.patch
+    - ../../patches/privacy/foss/spoof-telemetry-recaptcha-response.patch
+    - ../../patches/privacy/foss/spoof-telemetry-playintegrity.patch
+    - ../../patches/privacy/foss/spoof-telemetry-safetynet.patch
+    - ../../patches/privacy/foss/spoof-telemetry-firebase.patch
+    - ../../patches/privacy/foss/spoof-telemetry-recaptcha-version.patch
