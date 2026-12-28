@@ -1,0 +1,87 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH 6/8] degoogle: remove firebase installation id
+
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/8da3e2
+---
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -652,11 +652,6 @@ android {
+
+         buildConfigBool("CALLS_AVAILABLE", !variant.isLegacy)
+
+-        val firebaseInstallationIdEnabled =
+-          !config.useLegacyFcmToken && "sinceMarshmallow" in findExtraFolders(variant)
+-        buildConfigBool("FIREBASE_INSTALLATION_ID_ENABLED", firebaseInstallationIdEnabled)
+-        manifestPlaceholders["firebaseInstallationIdEnabled"] = firebaseInstallationIdEnabled
+-
+         val selectedMinSdk = maxOf(
+           variant.minSdk,
+           Config.MIN_SDK_VERSION_HUAWEI.takeIf { config.isHuaweiBuild } ?: 0,
+diff --git a/app/src/google/sinceMarshmallow/AndroidManifest.xml b/app/src/google/sinceMarshmallow/AndroidManifest.xml
+--- a/app/src/google/sinceMarshmallow/AndroidManifest.xml
++++ b/app/src/google/sinceMarshmallow/AndroidManifest.xml
+@@ -1,9 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+   android:installLocation="auto">
+-  <application>
+-    <meta-data
+-      android:name="firebase_messaging_installation_id_enabled"
+-      android:value="${firebaseInstallationIdEnabled}" />
+-  </application>
+-</manifest>
+\ No newline at end of file
++  <application />
++</manifest>
+diff --git a/buildSrc/src/main/kotlin/Config.kt b/buildSrc/src/main/kotlin/Config.kt
+--- a/buildSrc/src/main/kotlin/Config.kt
++++ b/buildSrc/src/main/kotlin/Config.kt
+@@ -94,7 +94,6 @@ data class ApplicationConfig(
+   val isExperimentalBuild: Boolean,
+   val isHuaweiBuild: Boolean,
+   val googleServicesFile: String?,
+-  val useLegacyFcmToken: Boolean,
+   val forceOptimize: Boolean,
+   val doNotObfuscate: Boolean,
+   val build: BuildVersions,
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/plugin/AppConfigurationPlugin.kt b/buildSrc/src/main/kotlin/tgx/gradle/plugin/AppConfigurationPlugin.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/plugin/AppConfigurationPlugin.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/plugin/AppConfigurationPlugin.kt
+@@ -47,9 +47,6 @@ open class AppConfigurationPlugin : Plugin<Project> {
+       parameters.defaults.set(
+         project.isolated.rootProject.projectDirectory.file("local.properties.sample")
+       )
+-      parameters.useLegacyFcmToken.set(
+-        project.providers.gradleProperty("fcm.use_legacy_token")
+-      )
+     })
+
+     val useLegacyNdk = project.gradleFlag("useLegacyNdk")
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+@@ -7,4 +7,3 @@ import org.gradle.api.file.RegularFileProperty
+-import org.gradle.api.provider.Property
+ import org.gradle.api.provider.ValueSource
+ import org.gradle.api.provider.ValueSourceParameters
+ import tgx.gradle.fatal
+@@ -25,7 +24,6 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+     val version: RegularFileProperty
+     val properties: RegularFileProperty
+     val defaults: RegularFileProperty
+-    val useLegacyFcmToken: Property<String>
+   }
+
+   override fun obtain(): ApplicationConfig {
+@@ -91,9 +89,6 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+         applicationExtension == "hms",
+       googleServicesFile =
+         properties.getProperty("google_services.file", "").takeIf { it.isNotEmpty() },
+-      useLegacyFcmToken =
+-        (parameters.useLegacyFcmToken.orNull ?: properties.getProperty("fcm.use_legacy_token"))
+-          ?.toBoolean() ?: false,
+       forceOptimize =
+         properties.getProperty("app.forceoptimize")?.toBoolean() ?: false,
+       doNotObfuscate =

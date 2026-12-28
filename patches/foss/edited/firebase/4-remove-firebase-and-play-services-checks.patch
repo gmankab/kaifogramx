@@ -1,0 +1,76 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH 4/8] degoogle: remove firebase and play services checks
+
+remove checks from maps and from sign in code
+
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/8da3e2
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/U.java b/app/src/main/java/org/thunderdog/challegram/U.java
+--- a/app/src/main/java/org/thunderdog/challegram/U.java
++++ b/app/src/main/java/org/thunderdog/challegram/U.java
+@@ -109,9 +109,6 @@ import androidx.media3.extractor.DefaultExtractorsFactory;
+ import androidx.media3.extractor.ExtractorInput;
+ import androidx.recyclerview.widget.RecyclerView;
+
+-import com.google.android.gms.common.ConnectionResult;
+-import com.google.android.gms.common.GoogleApiAvailability;
+-
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.config.Config;
+ import org.thunderdog.challegram.config.Device;
+@@ -916,17 +913,6 @@ public class U {
+     return new ProgressiveMediaSource.Factory(new TdlibDataSource.Factory(accountId)).createMediaSource(newMediaItem(TdlibDataSource.UriFactory.create(accountId, fileId)));
+   }
+
+-  public static boolean isGooglePlayServicesAvailable (Context context) {
+-    try {
+-      if (context != null && Config.GCM_ENABLED) {
+-        GoogleApiAvailability googleApiAvailability = GoogleApiAvailability.getInstance();
+-        int resultCode = googleApiAvailability.isGooglePlayServicesAvailable(context);
+-        return resultCode == ConnectionResult.SUCCESS;
+-      }
+-    } catch (Throwable ignored) { }
+-    return false;
+-  }
+-
+   @SuppressWarnings("deprecation")
+   public static boolean isAirplaneModeOn () {
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/config/Config.java b/app/src/main/java/org/thunderdog/challegram/config/Config.java
+--- a/app/src/main/java/org/thunderdog/challegram/config/Config.java
++++ b/app/src/main/java/org/thunderdog/challegram/config/Config.java
+@@ -165,7 +165,7 @@ public class Config {
+   public static final boolean SERVICES_ENABLED = true; // !BuildConfig.DEBUG;
+
+   public static final boolean PIN_BITMAP_ENABLED = Build.VERSION.SDK_INT < Build.VERSION_CODES.M && Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB;
+-  public static final boolean GCM_ENABLED = true;
++  public static final boolean GCM_ENABLED = false;
+
+   public static final boolean ALLOW_SYSTEM_EMOJI = BuildConfig.DEBUG;
+
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -6256,8 +6256,6 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+     String safetyNetApiKey = safetyNetApiKey();
+     if (StringUtils.isEmpty(safetyNetApiKey)) {
+       TDLib.Tag.safetyNet("Ignoring Firebase authentication, because SafetyNet API_KEY is unset");
+-    } else if (Config.REQUIRE_FIREBASE_SERVICES_FOR_SAFETYNET && !U.isGooglePlayServicesAvailable(context)) {
+-      TDLib.Tag.safetyNet("Ignoring Firebase authentication, because Firebase services are unavailable");
+     } else {
+       TDLib.Tag.safetyNet("Enabling Firebase authentication for the next request");
+       firebaseAuthenticationSettings = new TdApi.FirebaseAuthenticationSettingsAndroid();
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
+@@ -4767,9 +4767,6 @@ public class TdlibUi extends Handler {
+   // Map
+
+   public boolean openMap (TdlibDelegate context, MapController.Args args) {
+-    if (!U.isGooglePlayServicesAvailable(context.context())) {
+-      return Intents.openMap(args.latitude, args.longitude, args.title, args.address);
+-    }
+     MapController<?,?> c = MapControllerFactory.newMapController(context.context(), context.tdlib());
+     c.setArguments(args);
+     context.context().navigation().navigateTo(c);

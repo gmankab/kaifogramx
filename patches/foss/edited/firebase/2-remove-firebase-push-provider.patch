@@ -1,0 +1,222 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH 2/8] degoogle: remove firebase push provider
+
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/8da3e2
+---
+diff --git a/app/src/google/main/java/org/thunderdog/challegram/service/DefaultFirebaseTokenRetriever.kt b/app/src/google/main/java/org/thunderdog/challegram/service/DefaultFirebaseTokenRetriever.kt
+deleted file mode 100644
+--- a/app/src/google/main/java/org/thunderdog/challegram/service/DefaultFirebaseTokenRetriever.kt
++++ /dev/null
+@@ -1,43 +0,0 @@
+-package org.thunderdog.challegram.service
+-
+-import android.content.Context
+-import com.google.firebase.FirebaseApp
+-import me.vkryl.core.isEmpty
+-import org.thunderdog.challegram.U
+-import tgx.bridge.DeviceTokenRetriever
+-import tgx.bridge.PushManagerBridge
+-import java.util.regex.Pattern
+-
+-abstract class DefaultFirebaseTokenRetriever : DeviceTokenRetriever("firebase") {
+-  override fun isAvailable(context: Context): Boolean =
+-    U.isGooglePlayServicesAvailable(context)
+-
+-  override fun performInitialization(context: Context): Boolean {
+-    try {
+-      PushManagerBridge.log("FirebaseApp is initializing...")
+-      if (FirebaseApp.initializeApp(context) != null) {
+-        PushManagerBridge.log("FirebaseApp initialization finished successfully")
+-        return true
+-      } else {
+-        PushManagerBridge.log("FirebaseApp initialization failed")
+-      }
+-    } catch (e: Throwable) {
+-      PushManagerBridge.error("FirebaseApp initialization failed with error", e)
+-    }
+-    return false
+-  }
+-
+-  companion object {
+-    fun extractFirebaseErrorName(e: Throwable): String {
+-      val message: String = e.message!!
+-      if (!isEmpty(message)) {
+-        val matcher = Pattern.compile("(?<=: )[A-Z_]+$").matcher(message)
+-        if (matcher.find()) {
+-          return matcher.group()
+-        }
+-        return message
+-      }
+-      return e.javaClass.getSimpleName()
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt b/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt
+deleted file mode 100644
+--- a/app/src/google/preMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt
++++ /dev/null
+@@ -1,31 +0,0 @@
+-package org.thunderdog.challegram.push
+-
+-import android.content.Context
+-import com.google.android.gms.tasks.OnSuccessListener
+-import com.google.firebase.messaging.FirebaseMessaging
+-import org.drinkless.tdlib.TdApi.DeviceTokenFirebaseCloudMessaging
+-import org.thunderdog.challegram.service.DefaultFirebaseTokenRetriever
+-import tgx.bridge.PushManagerBridge
+-import tgx.bridge.TokenRetrieverListener
+-
+-class FirebaseDeviceTokenRetriever : DefaultFirebaseTokenRetriever() {
+-  override fun fetchDeviceToken(context: Context, listener: TokenRetrieverListener) {
+-    try {
+-      PushManagerBridge.log("FirebaseMessaging: requesting token...")
+-      FirebaseMessaging.getInstance().token.addOnSuccessListener(OnSuccessListener { token ->
+-        PushManagerBridge.log("FirebaseMessaging: successfully fetched token: \"%s\"", token)
+-        listener.onTokenRetrievalSuccess(DeviceTokenFirebaseCloudMessaging(token, true))
+-      }).addOnFailureListener { e: Exception? ->
+-        val errorName = extractFirebaseErrorName(e!!)
+-        PushManagerBridge.error(
+-          "FirebaseMessaging: token fetch failed ($errorName)",
+-          e
+-        )
+-        listener.onTokenRetrievalError(errorName, e)
+-      }
+-    } catch (e: Throwable) {
+-      PushManagerBridge.error("FirebaseMessaging: token fetch failed with error", e)
+-      listener.onTokenRetrievalError("FIREBASE_REQUEST_ERROR", e)
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt b/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt
+deleted file mode 100644
+--- a/app/src/google/sinceMarshmallow/kotlin/org/thunderdog/challegram/push/FirebaseDeviceTokenRetriever.kt
++++ /dev/null
+@@ -1,65 +0,0 @@
+-package org.thunderdog.challegram.push
+-
+-import android.content.Context
+-import com.google.android.gms.tasks.OnSuccessListener
+-import com.google.firebase.installations.FirebaseInstallations
+-import com.google.firebase.messaging.FirebaseMessaging
+-import org.drinkless.tdlib.TdApi.DeviceTokenFirebaseCloudMessaging
+-import org.thunderdog.challegram.BuildConfig
+-import org.thunderdog.challegram.service.DefaultFirebaseTokenRetriever
+-import tgx.bridge.PushManagerBridge
+-import tgx.bridge.TokenRetrieverListener
+-
+-class FirebaseDeviceTokenRetriever : DefaultFirebaseTokenRetriever() {
+-  override fun fetchDeviceToken(context: Context, listener: TokenRetrieverListener) {
+-    try {
+-      if (!BuildConfig.FIREBASE_INSTALLATION_ID_ENABLED) {
+-        fetchToken(listener)
+-        return
+-      }
+-      PushManagerBridge.log("FirebaseMessaging: registering...")
+-      FirebaseMessaging.getInstance().register().addOnSuccessListener(OnSuccessListener { _ ->
+-        PushManagerBridge.log("FirebaseMessaging: successfully registered, obtaining installation ID...")
+-        FirebaseInstallations.getInstance().id
+-          .addOnSuccessListener { installationId ->
+-            PushManagerBridge.log("FirebaseMessaging: successfully fetched installation ID: \"%s\"", installationId)
+-            listener.onTokenRetrievalSuccess(DeviceTokenFirebaseCloudMessaging(installationId, true))
+-          }
+-          .addOnFailureListener { e: Exception? ->
+-            val errorName = extractFirebaseErrorName(e!!)
+-            PushManagerBridge.error(
+-              "FirebaseMessaging: installation ID fetch failed ($errorName)",
+-              e
+-            )
+-            listener.onTokenRetrievalError(errorName, e)
+-          }
+-      }).addOnFailureListener { e: Exception? ->
+-        val errorName = extractFirebaseErrorName(e!!)
+-        PushManagerBridge.error(
+-          "FirebaseMessaging: registration failed ($errorName)",
+-          e
+-        )
+-        listener.onTokenRetrievalError(errorName, e)
+-      }
+-    } catch (e: Throwable) {
+-      PushManagerBridge.error("FirebaseMessaging: token fetch failed with error", e)
+-      listener.onTokenRetrievalError("FIREBASE_REQUEST_ERROR", e)
+-    }
+-  }
+-
+-  @Suppress("DEPRECATION")
+-  private fun fetchToken(listener: TokenRetrieverListener) {
+-    PushManagerBridge.log("FirebaseMessaging: requesting token...")
+-    FirebaseMessaging.getInstance().token.addOnSuccessListener(OnSuccessListener { token ->
+-      PushManagerBridge.log("FirebaseMessaging: successfully fetched token: \"%s\"", token)
+-      listener.onTokenRetrievalSuccess(DeviceTokenFirebaseCloudMessaging(token, true))
+-    }).addOnFailureListener { e: Exception? ->
+-      val errorName = extractFirebaseErrorName(e!!)
+-      PushManagerBridge.error(
+-        "FirebaseMessaging: token fetch failed ($errorName)",
+-        e
+-      )
+-      listener.onTokenRetrievalError(errorName, e)
+-    }
+-  }
+-}
+\ No newline at end of file
+diff --git a/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt b/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
+--- a/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
++++ b/app/src/main/java/org/thunderdog/challegram/BaseApplication.kt
+@@ -16,11 +16,10 @@ package org.thunderdog.challegram
+
+ import android.content.Context
+ import androidx.work.Configuration
+-import com.google.firebase.messaging.FirebaseMessaging
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.MainScope
+ import org.osmdroid.config.Configuration as OsmConfiguration
+-import org.thunderdog.challegram.push.FirebaseDeviceTokenRetriever
++import org.thunderdog.challegram.push.NoPushDeviceTokenRetriever
+ import org.thunderdog.challegram.service.PushHandler
+ import org.thunderdog.challegram.telegram.TdlibManager
+ import org.thunderdog.challegram.unsorted.AppContext
+@@ -51,7 +50,7 @@ class BaseApplication : TgxApplication(), Configuration.Provider {
+       },
+       object : DeviceTokenRetrieverFactory {
+         override fun onCreateNewTokenRetriever(context: Context): DeviceTokenRetriever {
+-          val defaultTokenRetriever = FirebaseDeviceTokenRetriever()
++          val defaultTokenRetriever = NoPushDeviceTokenRetriever()
+           val tokenRetriever = TelegramXExtension.createNewTokenRetriever(context)
+           return tokenRetriever?.takeIf {
+             !BuildConfig.EXPERIMENTAL && (
+@@ -68,9 +67,6 @@ class BaseApplication : TgxApplication(), Configuration.Provider {
+     if (!BuildConfig.EXPERIMENTAL) {
+       val deviceTokenRetriever = DeviceTokenRetrieverInstance.get()
+       TelegramXExtension.configure(this, deviceTokenRetriever)
+-      if (deviceTokenRetriever !is FirebaseDeviceTokenRetriever) {
+-        FirebaseMessaging.getInstance().isAutoInitEnabled = false
+-      }
+     }
+   }
+
+diff --git a/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt b/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt
+@@ -0,0 +1,19 @@
++package org.thunderdog.challegram.push
++
++import android.content.Context
++import tgx.bridge.DeviceTokenRetriever
++import tgx.bridge.PushManagerBridge
++import tgx.bridge.TokenRetrieverListener
++
++class NoPushDeviceTokenRetriever : DeviceTokenRetriever("none") {
++  override fun isAvailable(context: Context): Boolean = false
++
++  override fun performInitialization(context: Context): Boolean {
++    PushManagerBridge.log("Push notifications are disabled (FOSS build without Firebase Cloud Messaging).")
++    return false
++  }
++
++  override fun fetchDeviceToken(context: Context, listener: TokenRetrieverListener) {
++    listener.onTokenRetrievalError("NO_PUSH_SERVICE", null)
++  }
++}

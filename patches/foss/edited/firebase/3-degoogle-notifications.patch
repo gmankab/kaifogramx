@@ -1,0 +1,67 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH 3/8] degoogle: notification polling without firebase
+
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/8da3e2
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/config/Config.java b/app/src/main/java/org/thunderdog/challegram/config/Config.java
+--- a/app/src/main/java/org/thunderdog/challegram/config/Config.java
++++ b/app/src/main/java/org/thunderdog/challegram/config/Config.java
+@@ -307,8 +307,7 @@ public class Config {
+   public static final boolean SHOW_COPY_REPORT_DETAILS_IN_SETTINGS = BuildConfig.EXPERIMENTAL;
+
+   public static final boolean FORCE_DISABLE_NOTIFICATIONS =
+-    BuildConfig.EXPERIMENTAL && !BuildConfig.DEBUG && !ENABLE_TEST_HOOKS &&
+-    !BuildConfig.FIREBASE_MESSAGING_ENABLED;
++    BuildConfig.EXPERIMENTAL && !BuildConfig.DEBUG && !ENABLE_TEST_HOOKS;
+
+   public static final int MINIMUM_CALL_CONTACTS_SUGGESTIONS = 3;
+
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibManager.java
+@@ -1900,7 +1900,7 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
+       }
+       return;
+     }
+-    if (!BuildConfig.FIREBASE_MESSAGING_ENABLED) {
++    if (BuildConfig.EXPERIMENTAL) {
+       setTokenState(TokenState.ERROR, EXPERIMENTAL_BUILD_ERROR, null);
+       if (after != null) {
+         after.runWithBool(false);
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibNotificationManager.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibNotificationManager.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibNotificationManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibNotificationManager.java
+@@ -628,7 +628,6 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
+   public boolean hasLocalNotificationProblem () {
+     return areNotificationsBlockedGlobally() || areNotificationsBlocked(scopePrivate()) ||
+       areNotificationsBlocked(scopeGroup()) || areNotificationsBlocked(scopeChannel()) ||
+-      !hasRemotePushService() ||
+       tdlib.notifications().getNotificationBlockStatus() == TdlibNotificationManager.Status.ACCOUNT_NOT_SELECTED;
+   }
+
+@@ -771,12 +770,13 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
+     }
+     boolean hasPushServices = hasRemotePushService();
+     if (!hasPushServices) {
+-      // Sync matters only when push service (firebase, hms, ...) unavailable
++      // No remote push service (Firebase, HMS, ...) available. The SyncAdapter provides
++      // background delivery via polling, so account sync must be enabled for it to work.
+       if (isSyncDisabledGlobally())
+         return Status.DISABLED_SYNC;
+       if (isSyncDisabledForApp())
+         return Status.DISABLED_APP_SYNC;
+-      return Status.PUSH_SERVICE_MISSING;
++      // Sync enabled: polling is functional. Fall through to the regular problem checks.
+     }
+     if (!isCall) {
+       if (tdlib.settings().hasNotificationProblems()) {
+@@ -787,7 +787,7 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
+         return Status.ACCOUNT_NOT_SELECTED;
+       }
+     }
+-    if (tdlib.context().getTokenState() == TdlibManager.TokenState.ERROR)
++    if (hasPushServices && tdlib.context().getTokenState() == TdlibManager.TokenState.ERROR)
+       return Status.PUSH_SERVICE_ERROR;
+     return Status.NOT_BLOCKED;
+   }

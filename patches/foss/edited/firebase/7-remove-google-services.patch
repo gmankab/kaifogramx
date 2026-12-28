@@ -1,0 +1,241 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH 7/8] degoogle: remove google services plugin and firebase project config
+
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/8da3e2
+---
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -20,20 +20,6 @@ plugins {
+ }
+
+ val config = tgxConfig.config.get()
+-val customGoogleServices = config.googleServicesFile?.let { rootDir.resolve(it) }
+-val usedGoogleServices = customGoogleServices ?: file("google-services.json")
+-if (customGoogleServices != null && !customGoogleServices.exists()) {
+-  fatal("google_services.file: ${customGoogleServices.path} doesn't exist")
+-}
+-val hasFirebaseMessaging = (customGoogleServices != null || !config.isExperimentalBuild) &&
+-  hasGoogleServicesClient(usedGoogleServices, config.applicationId)
+-if (!hasFirebaseMessaging && customGoogleServices != null) {
+-  val problem = "${customGoogleServices.path} has no client of ${config.applicationId}"
+-  if (config.applicationId == "org.thunderdog.challegram") {
+-    fatal("$problem: notifications in the app won't work")
+-  }
+-  logger.warn("$problem: pushes of Firebase are off")
+-}
+ val useLegacyPackaging = tgxConfig.useLegacyPackaging.get()
+ val useLegacyNdk = tgxConfig.useLegacyNdk.get()
+ val globalAbiFilters = tgxConfig.abiFilters.get()
+@@ -449,13 +435,6 @@ android {
+     resValue("string", "account_type", "${config.applicationId}.sync.account")
+     resValue("string", "content_authority", "${config.applicationId}.sync.provider")
+
+-    if (hasFirebaseMessaging && customGoogleServices != null) {
+-      googleServicesValues(customGoogleServices, config.applicationId).forEach { (name, value) ->
+-        resValue("string", name, value)
+-      }
+-    }
+-    buildConfigBool("FIREBASE_MESSAGING_ENABLED", hasFirebaseMessaging)
+-
+     buildConfigString("PROJECT_NAME", config.applicationName)
+
+     buildConfigString("DOWNLOAD_URL", config.appDownloadUrl)
+@@ -1263,11 +1242,6 @@ dependencies {
+   }
+ }
+
+-if (!config.isExperimentalBuild) {
+-  if (customGoogleServices == null) {
+-    apply(plugin = libs.plugins.google.services.get().pluginId)
+-  }
+-  if (config.isHuaweiBuild) {
+-    apply(plugin = libs.huawei.agconnect.get().group)
+-  }
++if (config.isHuaweiBuild) {
++  apply(plugin = libs.huawei.agconnect.get().group)
+ }
+\ No newline at end of file
+diff --git a/app/google-services.json b/app/google-services.json
+deleted file mode 100644
+--- a/app/google-services.json
++++ /dev/null
+@@ -1,48 +0,0 @@
+-{
+-  "project_info": {
+-    "project_number": "1037154859800",
+-    "firebase_url": "https://scenic-parity-125411.firebaseio.com",
+-    "project_id": "scenic-parity-125411",
+-    "storage_bucket": "scenic-parity-125411.appspot.com"
+-  },
+-  "client": [
+-    {
+-      "client_info": {
+-        "mobilesdk_app_id": "1:1037154859800:android:683d617a5fe76437",
+-        "android_client_info": {
+-          "package_name": "org.thunderdog.challegram"
+-        }
+-      },
+-      "oauth_client": [
+-        {
+-          "client_id": "1037154859800-dfe7lhqj3s47e7o0rn2u6k0uoimtcp46.apps.googleusercontent.com",
+-          "client_type": 1,
+-          "android_info": {
+-            "package_name": "org.thunderdog.challegram",
+-            "certificate_hash": "66462134345a6adac3c1d5aea9cef0421b7cab68"
+-          }
+-        },
+-        {
+-          "client_id": "1037154859800-paj1p13kqdomi5fjjp7eutdk8j3o0him.apps.googleusercontent.com",
+-          "client_type": 3
+-        }
+-      ],
+-      "api_key": [
+-        {
+-          "current_key": "AIzaSyC_eeOn-j16lB49kGu_SnTujJwYNvMcWu4"
+-        }
+-      ],
+-      "services": {
+-        "appinvite_service": {
+-          "other_platform_oauth_client": [
+-            {
+-              "client_id": "1037154859800-4q54bedjpc13u5r0slc2hvfcl5t657ku.apps.googleusercontent.com",
+-              "client_type": 3
+-            }
+-          ]
+-        }
+-      }
+-    }
+-  ],
+-  "configuration_version": "1"
+-}
+\ No newline at end of file
+diff --git a/build.gradle.kts b/build.gradle.kts
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -2,7 +2,6 @@
+
+ plugins {
+   id("java-toolchain-convention")
+-  alias(libs.plugins.google.services) apply false
+   alias(libs.plugins.androidx.baselineprofile) apply false
+ }
+
+diff --git a/buildSrc/src/main/kotlin/Config.kt b/buildSrc/src/main/kotlin/Config.kt
+--- a/buildSrc/src/main/kotlin/Config.kt
++++ b/buildSrc/src/main/kotlin/Config.kt
+@@ -93,7 +93,6 @@ data class ApplicationConfig(
+
+   val isExperimentalBuild: Boolean,
+   val isHuaweiBuild: Boolean,
+-  val googleServicesFile: String?,
+   val forceOptimize: Boolean,
+   val doNotObfuscate: Boolean,
+   val build: BuildVersions,
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/GoogleServices.kt b/buildSrc/src/main/kotlin/tgx/gradle/GoogleServices.kt
+deleted file mode 100644
+--- a/buildSrc/src/main/kotlin/tgx/gradle/GoogleServices.kt
++++ /dev/null
+@@ -1,56 +0,0 @@
+-/*
+- * This file is a part of Telegram X
+- * Copyright © 2014 (tgx-android@pm.me)
+- *
+- * This program is free software: you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License as published by
+- * the Free Software Foundation, either version 3 of the License, or
+- * (at your option) any later version.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program. If not, see <https://www.gnu.org/licenses/>.
+- *
+- * File created on 04/11/2026, 21:40.
+- */
+-package tgx.gradle
+-
+-import kotlinx.serialization.json.Json
+-import kotlinx.serialization.json.JsonObject
+-import kotlinx.serialization.json.jsonArray
+-import kotlinx.serialization.json.jsonObject
+-import kotlinx.serialization.json.jsonPrimitive
+-import java.io.File
+-
+-private fun googleServicesClient(json: JsonObject, applicationId: String): JsonObject? =
+-  json["client"]!!.jsonArray.map { it.jsonObject }
+-    .firstOrNull {
+-      val info = it["client_info"]!!.jsonObject["android_client_info"]!!.jsonObject
+-      info["package_name"]!!.jsonPrimitive.content == applicationId
+-    }
+-
+-fun hasGoogleServicesClient(file: File, applicationId: String): Boolean =
+-  file.exists() &&
+-    googleServicesClient(Json.parseToJsonElement(file.readText()).jsonObject, applicationId) != null
+-
+-fun googleServicesValues(file: File, applicationId: String): Map<String, String> {
+-  val json = Json.parseToJsonElement(file.readText()).jsonObject
+-  val project = json["project_info"]!!.jsonObject
+-  val client = googleServicesClient(json, applicationId)
+-    ?: fatal("${file.path} has no client of $applicationId")
+-  val clientInfo = client["client_info"]!!.jsonObject
+-  val apiKey = client["api_key"]!!.jsonArray.first().jsonObject["current_key"]!!
+-    .jsonPrimitive.content
+-  return buildMap {
+-    put("google_app_id", clientInfo["mobilesdk_app_id"]!!.jsonPrimitive.content)
+-    put("gcm_defaultSenderId", project["project_number"]!!.jsonPrimitive.content)
+-    put("google_api_key", apiKey)
+-    put("google_crash_reporting_api_key", apiKey)
+-    put("project_id", project["project_id"]!!.jsonPrimitive.content)
+-    project["firebase_url"]?.jsonPrimitive?.content?.let {
+-      put("firebase_database_url", it)
+-    }
+-    project["storage_bucket"]?.jsonPrimitive?.content?.let {
+-      put("google_storage_bucket", it)
+-    }
+-  }
+-}
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+@@ -87,8 +87,6 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+         isExperimentalBuild,
+       isHuaweiBuild =
+         applicationExtension == "hms",
+-      googleServicesFile =
+-        properties.getProperty("google_services.file", "").takeIf { it.isNotEmpty() },
+       forceOptimize =
+         properties.getProperty("app.forceoptimize")?.toBoolean() ?: false,
+       doNotObfuscate =
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -17,8 +17,6 @@ androidx-interpolator = "1.0.0"
+
+ google-zxing = "3.6.0"
+
+-google-services-plugin = "4.6.0"
+-
+ huawei-agcp = "1.9.6.300"
+ huawei-hms = "6.13.0.301"
+
+@@ -298,8 +296,6 @@ android-application = { id = "com.android.application", version.ref = "android-g
+ android-library = { id = "com.android.library", version.ref = "android-gradle-plugin" }
+ android-test = { id = "com.android.test", version.ref = "android-gradle-plugin" }
+
+-google-services = { id = "com.google.gms.google-services", version.ref = "google-services-plugin" }
+-
+ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+ kotlin-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+
+diff --git a/local.properties.sample b/local.properties.sample
+--- a/local.properties.sample
++++ b/local.properties.sample
+@@ -16,8 +16,5 @@ rust.dir=
+ # Location of the MSYS2. This is only used on Windows.
+ msys2.dir=
+
+-## Path to a google-services.json used instead of the one in the repository
+-google_services.file=
+-
+ ## Package name
+ app.id=org.example.tgx
