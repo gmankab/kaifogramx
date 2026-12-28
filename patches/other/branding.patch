@@ -1,0 +1,15 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] kaifogram app name and id
+---
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/source/AppConfigurationSource.kt
+@@ -34,6 +34,6 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
+
+-    val applicationName = getOrDefault(properties, "app.name", defaults)
+-    val applicationId = getOrDefault(properties, "app.id", defaults)
++    val applicationName = "kaifogramix"
++    val applicationId = "io.github.gmankab.kaifogramx"
+     val isExampleBuild = applicationId.matches(Regex(
+       "^(?:com|org)\\.example(?:\\.[a-z]+)+$"
+     ))
