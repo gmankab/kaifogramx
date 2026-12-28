@@ -1,0 +1,844 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH 2/3] Restore deleted messages inline and rebuild mixed albums
+
+A chat can lose a message while it is visible or while a history
+request is in flight. Handle both paths so reopening the chat and
+watching a deletion arrive produce the same ordering. Keep archived
+items in the display list and let TDLib own the live conversation.
+
+Pass ordinary TdApi.Messages pages through HistoryProjection before
+MessagesLoader builds TGMessage rows. Supply the chat, topic, request
+anchor and scroll direction so the archive can fill the gap between
+the anchor and the first live result. Keep search, special modes,
+protected chats and empty local-cache results on their existing path.
+
+Remember older and newer continuations separately. Drain the requested
+direction before asking TDLib for more. A run of deleted messages can
+span several batches even when the live page is empty. Count live rows
+when deciding whether to retry the initial load or mark an end reached.
+Drop continuations when the loader context changes and reject stale
+callbacks. Track IDs deleted during a load so a pending live page
+cannot put those items back ahead of their archived copies.
+
+For a deletion in the open chat, look up saved copies for loaded IDs.
+Include the entire batch of up to 64 IDs while loading because the
+adapter may receive a page before the lookup completes. Check the chat
+and loader context again on the UI thread before changing any rows.
+
+Replace matching members by chat and message ID. Recreate the row with
+TGMessage.valueOf and combineWith so the normal album layout preserves
+the order and captions of surviving members. Replace the adapter item
+only after every member combines. If a copy is missing or the group
+cannot be rebuilt, let the existing removal code handle the deletion.
+Update selection and unread counts even when a saved copy stays visible.
+
+For an album with live items 101 and 103 and deleted item 102, draw all
+three but report only 101 and 103 to the message viewport. Use liveEdge
+to find the oldest or newest live member for pagination, saved scroll
+positions and unread boundaries. Skip fully archived rows when choosing
+anchors and exclude local IDs from thread counts and property requests.
+Complete callbacks immediately when there are no live IDs to query.
+
+Mark fully archived rows in the timestamp and draw badges on individual
+media and file entries. Distinguish missing files from retained copies.
+Clear swipe actions and skip GetMessageAvailableReactions and
+OpenMessageContent for rows containing archived items. This also limits
+actions on live members of a mixed album. Open archived media in a
+single-item MediaStack with its source IDs cleared so the viewer cannot
+page into the server's media history using a deleted message ID.
+
+Assited-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesAdapter.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesAdapter.java
+index 4e6df008..7ee7e734 100644
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesAdapter.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesAdapter.java
+@@ -207,12 +207,12 @@ public class MessagesAdapter extends RecyclerView.Adapter<MessagesHolder> {
+   }
+
+   public TGMessage getBottomActiveMessage () {
+-    int index = indexOfMessage(m -> !m.isSponsoredMessage());
++    int index = indexOfMessage(m -> !m.isSponsoredMessage() && m.liveEdge(true) != 0);
+     return getMessage(index);
+   }
+
+   public TGMessage getTopActiveMessage () {
+-    int index = indexOfMessageReverse(m -> !m.isSponsoredMessage());
++    int index = indexOfMessageReverse(m -> !m.isSponsoredMessage() && m.liveEdge(false) != 0);
+     return getMessage(index);
+   }
+
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesLoader.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesLoader.java
+index 49cc16b6..40fe4e01 100644
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesLoader.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesLoader.java
+@@ -38,6 +38,7 @@ import org.thunderdog.challegram.data.TGMessage;
+ import org.thunderdog.challegram.data.TdApiExt;
+ import org.thunderdog.challegram.data.ThreadInfo;
+ import org.thunderdog.challegram.emoji.EmojiCodes;
++import org.thunderdog.challegram.telegram.HistoryProjection;
+ import org.thunderdog.challegram.telegram.Tdlib;
+ import org.thunderdog.challegram.telegram.TdlibDelegate;
+ import org.thunderdog.challegram.telegram.TdlibMessageViewer;
+@@ -53,6 +54,7 @@ import java.util.List;
+ import me.vkryl.core.DateUtils;
+ import me.vkryl.core.MathUtils;
+ import me.vkryl.core.StringUtils;
++import me.vkryl.core.collection.LongSet;
+ import me.vkryl.core.lambda.RunnableData;
+ import tgx.td.ChatId;
+ import tgx.td.MessageId;
+@@ -113,7 +115,9 @@ public class MessagesLoader implements Client.ResultHandler {
+   private Tdlib.CancellableResultHandler<TdApi.SponsoredMessages> sponsoredResultHandler;
+   private final MessagesSearchManagerMiddleware searchManagerMiddleware;
+
+-  private long contextId;
++  private volatile long contextId;
++  private volatile HistoryProjection olderHistory, newerHistory;
++  private final LongSet deletedWhileLoading = new LongSet();
+
+   private boolean canShowSponsoredMessage (long chatId) {
+     return tdlib.isChannel(chatId) && !manager.controller().isInForceTouchMode() && !manager.controller().inPreviewMode() && !manager.controller().areScheduledOnly() && !manager.controller().arePinnedMessages();
+@@ -210,6 +214,18 @@ public class MessagesLoader implements Client.ResultHandler {
+     this.lastSearchNextFromMessageId = 0;
+   }
+
++  void onMessagesDeleted (long chatId, long[] ids) {
++    synchronized (lock) {
++      if (getChatId() == chatId && (isLoading || olderHistory != null || newerHistory != null)) {
++        deletedWhileLoading.addAll(ids);
++      }
++    }
++  }
++
++  long historyContext () {
++    return contextId;
++  }
++
+   public int getSpecialMode () {
+     return specialMode;
+   }
+@@ -525,9 +541,22 @@ public class MessagesLoader implements Client.ResultHandler {
+           lastHandler = null;
+         }
+
+-        processMessages(currentContextId,
+-          messages, knownTotalCount, nextSearchOffset, nextSearchFromMessageId,
+-          needFindUnread && object.getConstructor() == TdApi.Messages.CONSTRUCTOR, missingAlbums);
++        if (specialMode == SPECIAL_MODE_NONE && !hasSearchFilter() && object instanceof TdApi.Messages &&
++            (!loadingLocal || messages.length > 0) && chat != null && !chat.hasProtectedContent) {
++          boolean newer = loadingMode == MODE_MORE_BOTTOM;
++          boolean older = loadingMode == MODE_MORE_TOP;
++          long anchor = lastFromMessageId != null ? lastFromMessageId.getMessageId() : 0;
++          long lastId = messageThread != null ? messageThread.getLastMessageId() : chat.lastMessage != null ? chat.lastMessage.id : 0;
++          boolean latest = !older && (lastFromMessageId == null || lastFromMessageId.isHistoryEnd() ||
++            (messages.length != 0 && messages[0].id == lastId));
++          HistoryProjection page = new HistoryProjection(getChatId(), topicId != null ? topicId : getMessageTopicId(), messages,
++            older || newer ? anchor : 0, newer, latest);
++          loadHistory(currentContextId, page, knownTotalCount, needFindUnread, missingAlbums);
++        } else {
++          processMessages(currentContextId,
++            messages, knownTotalCount, nextSearchOffset, nextSearchFromMessageId,
++            needFindUnread && object.getConstructor() == TdApi.Messages.CONSTRUCTOR, missingAlbums);
++        }
+       }
+     };
+     synchronized (lock) {
+@@ -557,6 +586,7 @@ public class MessagesLoader implements Client.ResultHandler {
+       contextId = 0;
+     }
+     contextId++;
++    olderHistory = newerHistory = null;
+
+     mergeMode = MERGE_MODE_NONE;
+     mergeChunk = null;
+@@ -572,9 +602,29 @@ public class MessagesLoader implements Client.ResultHandler {
+       }
+       lastHandler = null;
+       isLoading = false;
++      deletedWhileLoading.clear();
+     }
+   }
+
++  private void loadHistory (long request, HistoryProjection page, int count, boolean unread, List<List<TdApi.Message>> albums) {
++    boolean newer = loadingMode == MODE_MORE_BOTTOM;
++    synchronized (lock) {
++      if (request != contextId) return;
++      page.excludeDeleted(deletedWhileLoading);
++    }
++    tdlib.history().page(page, messages -> {
++      if (contextId != request) return;
++      if (newer) {
++        newerHistory = page.next();
++        if (page.exhausted()) canLoadBottom = false;
++      } else {
++        olderHistory = page.next();
++        if (page.exhausted()) canLoadTop = false;
++      }
++      processMessages(request, messages, count, null, 0, unread, albums);
++    });
++  }
++
+   public void destroy () {
+     reuse();
+     recycleMessageViewer();
+@@ -1098,7 +1148,7 @@ public class MessagesLoader implements Client.ResultHandler {
+   private boolean foundUnreadAtLeastOnce;
+   private final Object lock = new Object();
+
+-  private boolean hasSearchFilter () {
++  boolean hasSearchFilter () {
+     return searchFilter != null;
+   }
+
+@@ -1117,6 +1167,7 @@ public class MessagesLoader implements Client.ResultHandler {
+
+       final long sourceChatId = fromMessageId.getChatId() != 0 ? fromMessageId.getChatId() : messageThread != null ? messageThread.getChatId() : getChatId();
+
++      if (olderHistory == null && newerHistory == null) deletedWhileLoading.clear();
+       isLoading = true;
+
+       loadingMode = mode;
+@@ -1199,6 +1250,14 @@ public class MessagesLoader implements Client.ResultHandler {
+     if (isLoading || getChatId() == 0 || lastHandler != null) {
+       return false;
+     }
++    HistoryProjection remaining = fromTop ? olderHistory : newerHistory;
++    if (remaining != null) {
++      isLoading = true;
++      loadingMode = fromTop ? MODE_MORE_TOP : MODE_MORE_BOTTOM;
++      loadingLocal = false;
++      loadHistory(contextId, remaining, knownTotalMessageCount, !foundUnreadAtLeastOnce, null);
++      return true;
++    }
+     if (fromTop) {
+       final MessageId startTop = getStartTop();
+       if (canLoadTop() && startTop != null) {
+@@ -1340,7 +1399,8 @@ public class MessagesLoader implements Client.ResultHandler {
+
+     long id = 0;
+
+-    TGMessage cur = null, top = null;
++    TGMessage cur = null, top = null, lastLive = null;
++    int liveCount = 0;
+
+     boolean lookForInbox = false;
+
+@@ -1451,7 +1511,9 @@ public class MessagesLoader implements Client.ResultHandler {
+         continue;
+       }
+
+-      if (!isChannel) {
++      long liveId = cur.liveEdge(true);
++      if (liveId != 0) liveCount++;
++      if (liveId != 0 && !isChannel) {
+         if (cur.isOutgoing()) {
+           if (!isStub) {
+             cur.setUnread(lastReadOutboxMessageId);
+@@ -1461,7 +1523,7 @@ public class MessagesLoader implements Client.ResultHandler {
+         }
+       }
+
+-      if (hasUnreadMessages) {
++      if (hasUnreadMessages && liveId != 0) {
+         if (lookForInbox) {
+           if (!cur.isOutgoing()) {
+             lookForInbox = false;
+@@ -1469,8 +1531,8 @@ public class MessagesLoader implements Client.ResultHandler {
+             unreadBadged = cur;
+           }
+         } else if (!unreadFound) {
+-          if (top != null && top.getBiggestId() >= lastReadInboxMessageId ||
+-              (messageThread != null && cur.getBiggestId() > lastReadInboxMessageId)) {
++          if (lastLive != null && lastLive.liveEdge(true) >= lastReadInboxMessageId ||
++              (messageThread != null && liveId > lastReadInboxMessageId)) {
+             unreadFound = true;
+             if (cur.isOutgoing()) {
+               lookForInbox = true;
+@@ -1503,6 +1565,7 @@ public class MessagesLoader implements Client.ResultHandler {
+       }
+
+       top = cur;
++      if (liveId != 0) lastLive = cur;
+
+       if (needMeasureSpeed) {
+         endMeasureStep(cur, cur.getId(), cur.getMessageCount());
+@@ -1547,6 +1610,7 @@ public class MessagesLoader implements Client.ResultHandler {
+     }
+
+     int totalCount = items.size();
++    final int liveRows = liveCount;
+
+     if (scrollItemIndex != -1) {
+       scrollItemIndex = items.size() - scrollItemIndex;
+@@ -1590,16 +1654,16 @@ public class MessagesLoader implements Client.ResultHandler {
+
+         if (!items.isEmpty()) {
+           for (TGMessage message : items) {
+-            if (!message.isSponsoredMessage()) {
++            if (!message.isSponsoredMessage() && message.liveEdge(true) != 0) {
+               suitableMessage = message;
+               break;
+             }
+           }
+         }
+
+-        final boolean canLoadMore = loadingLocal || (totalCount != 0 && getChatId() != 0);
++        final boolean canLoadMore = loadingLocal || olderHistory != null || (liveRows != 0 && getChatId() != 0);
+         canLoadTop = specialMode != SPECIAL_MODE_SCHEDULED && (scrollMessageId == null || !scrollMessageId.isHistoryStart()) && canLoadMore && !isLoadingFromThreadStart(scrollMessageId);
+-        canLoadBottom = specialMode != SPECIAL_MODE_SCHEDULED && (scrollMessageId == null || !scrollMessageId.isHistoryEnd()) && canLoadMore && suitableMessage != null && !isEndReached(new MessageId(suitableMessage.getChatId(), suitableMessage.getId()));
++        canLoadBottom = specialMode != SPECIAL_MODE_SCHEDULED && (scrollMessageId == null || !scrollMessageId.isHistoryEnd()) && canLoadMore && suitableMessage != null && !isEndReached(new MessageId(suitableMessage.getChatId(), suitableMessage.liveEdge(true)));
+
+         if (Log.isEnabled(Log.TAG_MESSAGES_LOADER)) {
+           Log.i(Log.TAG_MESSAGES_LOADER, "Received initial chunk, startTop:%s startBottom:%s canLoadTop:%b canLoadBottom:%b", getStartTop(), getStartBottom(), canLoadTop, canLoadBottom);
+@@ -1662,7 +1726,7 @@ public class MessagesLoader implements Client.ResultHandler {
+     final int scrollPosition = scrollItemIndex == -1 ? 0 : scrollItemIndex;
+     final MessageId scrollMessageId;
+     if (unreadBadged != null && !isLoadingFromThreadStart(this.scrollMessageId)) {
+-      scrollMessageId = new MessageId(unreadBadged.getChatId(), unreadBadged.getSmallestId());
++      scrollMessageId = new MessageId(unreadBadged.getChatId(), unreadBadged.liveEdge(false));
+     } else {
+       scrollMessageId = this.scrollMessageId;
+     }
+@@ -1699,7 +1763,7 @@ public class MessagesLoader implements Client.ResultHandler {
+       }
+
+       final int chunkSize = scrollItemIndexFinal == -1 ? CHUNK_SIZE_SMALL : CHUNK_SIZE_SEARCH;
+-      boolean willTryAgain = (loadingMode == MODE_INITIAL || loadingMode == MODE_REPEAT_INITIAL) && items.size() < chunkSize && items.size() > 0;
++      boolean willTryAgain = (loadingMode == MODE_INITIAL || loadingMode == MODE_REPEAT_INITIAL) && liveRows < chunkSize && liveRows > 0;
+       manager.displayMessages(items, loadingMode, scrollPosition, scrollItemView, scrollMessageId, scrollHighlightMode, willTryAgain && loadingLocal, canLoadTop);
+
+       synchronized (lock) {
+@@ -1709,7 +1773,7 @@ public class MessagesLoader implements Client.ResultHandler {
+       boolean ignoreEndCheck = false;
+
+       if (loadingMode == MODE_INITIAL || loadingMode == MODE_REPEAT_INITIAL) {
+-        int count = items.size();
++        int count = liveRows;
+         if (count > 0 && count < chunkSize) {
+           if (Log.isEnabled(Log.TAG_MESSAGES_LOADER)) {
+             Log.i(Log.TAG_MESSAGES_LOADER, "Loading more messages, because we received too few messages");
+@@ -1778,19 +1842,19 @@ public class MessagesLoader implements Client.ResultHandler {
+   }
+
+   public boolean canLoadTop () {
+-    return canLoadTop;
++    return olderHistory != null || canLoadTop;
+   }
+
+   @Nullable
+   private MessageId getStartBottom () {
+     TGMessage msg = manager.getAdapter().getBottomActiveMessage();
+-    return msg != null ? new MessageId(msg.getChatId(), msg.getBiggestId()) : null;
++    return msg != null ? new MessageId(msg.getChatId(), msg.liveEdge(true)) : null;
+   }
+
+   @Nullable
+   private MessageId getStartTop () {
+     TGMessage msg = manager.getAdapter().getTopActiveMessage();
+-    return msg != null ? new MessageId(msg.getChatId(), msg.getSmallestId()) : null;
++    return msg != null ? new MessageId(msg.getChatId(), msg.liveEdge(false)) : null;
+   }
+
+   private boolean isLoadingFromThreadStart (MessageId messageId) {
+@@ -1835,6 +1899,7 @@ public class MessagesLoader implements Client.ResultHandler {
+   }
+
+   public boolean canLoadBottom () {
++    if (newerHistory != null) return true;
+     if (canLoadBottom) {
+       if (isEndReached()) {
+         canLoadBottom = false;
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesManager.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesManager.java
+index ebafbcf0..94e4db78 100644
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesManager.java
+@@ -53,6 +53,7 @@ import org.thunderdog.challegram.telegram.MessageEditListener;
+ import org.thunderdog.challegram.telegram.MessageListManager;
+ import org.thunderdog.challegram.telegram.MessageListener;
+ import org.thunderdog.challegram.telegram.MessageThreadListener;
++import org.thunderdog.challegram.telegram.HistoryMessage;
+ import org.thunderdog.challegram.telegram.Tdlib;
+ import org.thunderdog.challegram.telegram.TdlibCache;
+ import org.thunderdog.challegram.telegram.TdlibManager;
+@@ -445,7 +446,9 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+     default List<TdApi.Message> getVisibleMediaGroup () {
+       TGMessage msg = getMessage();
+       if (msg != null && !msg.isFakeMessage()) {
+-        return Arrays.asList(msg.getAllMessages());
++        List<TdApi.Message> visible = new ArrayList<>(Arrays.asList(msg.getAllMessages()));
++        visible.removeIf(item -> item instanceof HistoryMessage);
++        return visible;
+       }
+       return null;
+     }
+@@ -453,7 +456,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+     @Override
+     default TdApi.Message getVisibleMessage () {
+       TGMessage msg = getMessage();
+-      return msg != null && !msg.isFakeMessage() ? msg.getMessage() : null;
++      return msg != null && !msg.isFakeMessage() ? msg.getMessage(msg.liveEdge(true)) : null;
+     }
+
+     @Override
+@@ -840,7 +843,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+         MessageProvider provider = (MessageProvider) view;
+         TGMessage msg = provider.getMessage();
+         if (msg.markAsViewed() || msg.containsUnreadReactions()) {
+-          long messageId = msg.getBiggestId();
++          long messageId = msg.liveEdge(true);
+           if (msg.containsUnreadMention() && messageId > lastViewedMentionMessageId) {
+             lastViewedMentionMessageId = messageId;
+           }
+@@ -2569,7 +2572,31 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+     }
+   }
+
+-  public void updateMessagesDeleted (long chatId, long[] messageIds) {
++  private TGMessage restoreDeleted (int index, TGMessage old, TdApi.Chat chat, Map<Long, HistoryMessage> saved) {
++    if (saved.isEmpty()) return old;
++    TdApi.Message[] members = old.getAllMessages();
++    boolean changed = false;
++    for (int i = 0; i < members.length; i++) {
++      HistoryMessage archived = saved.get(members[i].id);
++      if (archived != null && !(members[i] instanceof HistoryMessage) && archived.chatId == members[i].chatId) {
++        members[i] = archived;
++        changed = true;
++      }
++    }
++    if (!changed) return old;
++    TGMessage row = TGMessage.valueOf(this, members[0], chat, loader.getMessageThread(), getChatAdmins());
++    for (int i = 1; i < members.length; i++) {
++      if (!row.combineWith(members[i], true)) {
++        row.onDestroy();
++        return old;
++      }
++    }
++    row.prepareLayout();
++    adapter.replaceItem(index, row);
++    return row;
++  }
++
++  private void updateMessagesDeleted (long chatId, long[] messageIds, Map<Long, HistoryMessage> saved) {
+     controller.removeReply(chatId, messageIds);
+     controller.onMessagesDeleted(chatId, messageIds);
+
+@@ -2584,9 +2611,20 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+
+     int index = 0;
+     main: while (index < adapter.getMessageCount()) {
+-      TGMessage item = adapter.getMessage(index);
++      TGMessage previous = adapter.getMessage(index);
++      TGMessage item = restoreDeleted(index, previous, chat, saved);
+
+       for (long messageId : messageIds) {
++        if (saved.containsKey(messageId) && item.getMessage(messageId) instanceof HistoryMessage) {
++          if (previous == item) continue; // A partial removal can revisit this album.
++          if (controller.unselectMessage(messageId, item)) {
++            selectedCount--;
++            unselectedSomeMessages = true;
++          }
++          if (!item.isOutgoing() && messageId > lastReadInboxMessageId) removedUnreadCount++;
++          if (++removedCount == messageIds.length) break main;
++          continue;
++        }
+         switch (item.removeMessage(messageId)) {
+           case TGMessage.REMOVE_NOTHING: {
+             @TGMessage.MessageChangeType int changeType = item.removeMessagePreview(chatId, messageId);
+@@ -2693,7 +2731,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+       }
+     };
+     RunnableData<TdApi.Message> callback = message -> {
+-      if (Td.isSecret(message.content))
++      if (message instanceof HistoryMessage || Td.isSecret(message.content))
+         return;
+       boolean matchesFilter = filter == null || Td.matchesFilter(message, filter);
+       MediaItem item = matchesFilter ? MediaItem.valueOf(controller.context(), tdlib, message) : null;
+@@ -2874,7 +2912,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+         int top = calculateOffsetInPixels(view, 0) + view.getMeasuredHeight();
+         if (overlayHeight == 0 || top > overlayHeight) {
+           TGMessage message = adapter.getMessage(firstVisibleItemPosition);
+-          if (message == null || !message.isSponsoredMessage() || (firstVisibleItemPosition == 0 && !loader.canLoadBottom())) {
++          if (message == null || (message.liveEdge(true) != 0 && !message.isSponsoredMessage()) || (message.isSponsoredMessage() && firstVisibleItemPosition == 0 && !loader.canLoadBottom())) {
+             break;
+           }
+         }
+@@ -2896,10 +2934,10 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+       boolean isBottomSponsored = adapter.getBottomMessage() != null && adapter.getBottomMessage().isSponsoredMessage() && adapter.getMessageCount() > 1;
+
+       ThreadInfo threadInfo = loader.getMessageThread();
+-      if (message != null && message.getChatId() != 0) {
++      if (message != null && message.getChatId() != 0 && message.liveEdge(true) != 0) {
+         scrollMessageChatId = message.getChatId();
+-        scrollMessageId = message.getBiggestId();
+-        scrollMessageOtherIds = message.getOtherMessageIds(scrollMessageId);
++        scrollMessageId = message.liveEdge(true);
++        if (!message.hasArchivedMessages()) scrollMessageOtherIds = message.getOtherMessageIds(scrollMessageId);
+         scrollChatId = message.getChatId();
+         if (threadInfo != null) {
+           readFully = scrollChatId == loader.getChatId() && threadInfo.getLastMessageId() == scrollMessageId;
+@@ -2937,7 +2975,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+     if (!loader.canLoadTop()) {
+       TGMessage topMessage = adapter.getMessage(getActiveMessageCount() - 1);
+       if (topMessage != null && topMessage.getChatId() == loader.getChatId()) {
+-        topEndMessageId = topMessage.getSmallestId();
++        topEndMessageId = topMessage.liveEdge(false);
+       }
+     }
+
+@@ -3143,11 +3181,11 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+     if (lastViewedMentionMessageId != 0) {
+       fromMessageId = lastViewedMentionMessageId;
+     } else {
+-      TGMessage message = adapter.getTopMessage();
++      TGMessage message = adapter.getTopActiveMessage();
+       if (message == null) {
+         return;
+       }
+-      fromMessageId = message.getBiggestId();
++      fromMessageId = message.liveEdge(true);
+     }
+     final long chatId = loader.getChatId();
+     final TdApi.MessageTopic topicId = loader.getTopicId();
+@@ -3232,11 +3270,11 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+     if (lastViewedReactionMessageId != 0) {
+       fromMessageId = lastViewedReactionMessageId;
+     } else {
+-      TGMessage message = adapter.getTopMessage();
++      TGMessage message = adapter.getTopActiveMessage();
+       if (message == null) {
+         return;
+       }
+-      fromMessageId = message.getBiggestId();
++      fromMessageId = message.liveEdge(true);
+     }
+     final long chatId = loader.getChatId();
+     final TdApi.MessageTopic topicId = loader.getTopicId();
+@@ -4058,10 +4096,23 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+
+   @Override
+   public void onMessagesDeleted (final long chatId, final long[] messageIds) {
++    loader.onMessagesDeleted(chatId, messageIds);
+     tdlib.ui().post(() -> {
+-      if (loader.getChatId() == chatId) {
+-        updateMessagesDeleted(chatId, messageIds);
++      if (loader.getChatId() != chatId) return;
++      if (inSpecialMode() || loader.hasSearchFilter()) {
++        updateMessagesDeleted(chatId, messageIds, java.util.Collections.emptyMap());
++        return;
+       }
++      // A page may reach the adapter before the archive replies. Limit bulk queries to loaded rows.
++      long[] visible = loader.isLoading() && messageIds.length <= 64 ? messageIds :
++        Arrays.stream(messageIds).filter(id -> adapter.indexOfMessageContainer(id) >= 0).toArray();
++      long request = loader.historyContext();
++      tdlib.history().restore(chatId, visible, restored -> tdlib.ui().post(() -> {
++        if (loader.getChatId() != chatId || request != loader.historyContext()) return;
++        Map<Long, HistoryMessage> saved = new HashMap<>();
++        for (HistoryMessage message : restored) saved.put(message.id, message);
++        updateMessagesDeleted(chatId, messageIds, saved);
++      }));
+     });
+   }
+
+@@ -4085,7 +4136,8 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+       return;
+     int replyCount = 0;
+     for (int index = 0; index < messageCount; index++) {
+-      replyCount += adapter.getItem(index).getMessageCount();
++      TGMessage row = adapter.getItem(index);
++      replyCount += row.hasArchivedMessages() ? row.getIds().length : row.getMessageCount();
+     }
+     messageThread.updateReplyCount(replyCount);
+   }
+@@ -4105,7 +4157,8 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+         View view = manager.findViewByPosition(firstVisibleItemPosition);
+         if (view instanceof MessageProvider) {
+           TGMessage message = ((MessageProvider) view).getMessage();
+-          messageThread.updateReadInbox(message.getBiggestId());
++          long id = message.liveEdge(true);
++          if (id != 0) messageThread.updateReadInbox(id);
+         }
+         return;
+       }
+@@ -4121,7 +4174,8 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+           continue;
+         if (message.isThreadHeader())
+           break;
+-        long inboxMessageId = message.getBiggestId();
++        long inboxMessageId = message.liveEdge(true);
++        if (inboxMessageId == 0) continue;
+         if (inboxMessageId <= lastReadInboxMessageId)
+           break;
+         maxReadInboxMessageId = Math.max(maxReadInboxMessageId, inboxMessageId);
+@@ -4145,7 +4199,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+       View firstVisibleItemView = manager.findViewByPosition(firstVisibleItemPosition);
+       if (firstVisibleItemView instanceof MessageProvider) {
+         TGMessage firstVisibleMessage = ((MessageProvider) firstVisibleItemView).getMessage();
+-        lastReadInboxMessageId = Math.max(lastReadInboxMessageId, firstVisibleMessage.getBiggestId());
++        lastReadInboxMessageId = Math.max(lastReadInboxMessageId, firstVisibleMessage.liveEdge(true));
+       }
+       int unreadMessageCount = 0;
+       int messageCount = getActiveMessageCount();
+@@ -4155,7 +4209,8 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+           continue;
+         if (message.isThreadHeader())
+           break;
+-        long inboxMessageId = message.getBiggestId();
++        long inboxMessageId = message.liveEdge(true);
++        if (inboxMessageId == 0) continue;
+         if (inboxMessageId <= lastReadInboxMessageId)
+           break;
+         unreadMessageCount += 1 + message.getMessageCountBetween(lastReadInboxMessageId, inboxMessageId);
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/MediaWrapper.java b/app/src/main/java/org/thunderdog/challegram/data/MediaWrapper.java
+index 694e7fb2..40d76f4f 100644
+--- a/app/src/main/java/org/thunderdog/challegram/data/MediaWrapper.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/MediaWrapper.java
+@@ -60,6 +60,7 @@ import org.thunderdog.challegram.mediaview.MediaViewController;
+ import org.thunderdog.challegram.mediaview.MediaViewThumbLocation;
+ import org.thunderdog.challegram.support.ViewSupport;
+ import org.thunderdog.challegram.telegram.MessageEditMediaPending;
++import org.thunderdog.challegram.telegram.HistoryMessage;
+ import org.thunderdog.challegram.telegram.Tdlib;
+ import org.thunderdog.challegram.telegram.TdlibFilesManager;
+ import org.thunderdog.challegram.theme.ColorId;
+@@ -1166,7 +1167,9 @@ public class MediaWrapper implements FileProgressComponent.SimpleListener, FileP
+       getFileProgress().setPausedIconRes(R.drawable.baseline_cloud_download_24);
+     }
+
+-    if (!hideLoader) {
++    HistoryMessage archived = source != null && source.getMessage(sourceMessageId) instanceof HistoryMessage saved ? saved : null;
++    if (archived != null) drawHistoryBadge(view, c, cellLeft + Screen.dp(17f), cellTop + Screen.dp(17f), archived, alpha);
++    if (!hideLoader && (archived == null || !archived.missingMedia)) {
+       getFileProgress().setRequestedAlpha(alpha * (1f - selectionFactor) * (1f - spoilerFactor), alpha * (1f - selectionFactor));
+       if (isStreamingUI) {
+         fileProgress.drawClipped(view, c, durationRect, (-durationDx) * downloadedAnimator.getFloatValue());
+@@ -1229,8 +1232,18 @@ public class MediaWrapper implements FileProgressComponent.SimpleListener, FileP
+     return nativeEmbed != null;
+   }
+
++  static void drawHistoryBadge (DrawableProvider view, Canvas c, int x, int y, HistoryMessage archived, float alpha) {
++    c.drawCircle(x, y, Screen.dp(12f), Paints.fillingPaint(ColorUtils.alphaColor(alpha, 0x99000000)));
++    Drawable badge = view.getSparseDrawable(archived.missingMedia ? R.drawable.baseline_warning_14 : R.drawable.baseline_delete_18, 0);
++    Drawables.draw(c, badge, x - badge.getMinimumWidth() / 2, y - badge.getMinimumHeight() / 2, Paints.whitePorterDuffPaint());
++  }
++
+   @Override
+   public boolean onClick (FileProgressComponent context, View view, TdApi.File file, long messageId) {
++    if (source != null && source.getMessage(sourceMessageId) instanceof HistoryMessage saved && saved.missingMedia) {
++      source.messagesController().showLocalHistory(source);
++      return true;
++    }
+     if (nativeEmbed != null) {
+       nativeEmbed.open(context.context());
+       return true;
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java b/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
+index 8013f433..6fbc8227 100644
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
+@@ -86,6 +86,7 @@ import org.thunderdog.challegram.navigation.ReactionsOverlayView;
+ import org.thunderdog.challegram.navigation.TooltipOverlayView;
+ import org.thunderdog.challegram.navigation.ViewController;
+ import org.thunderdog.challegram.telegram.MessageEditMediaPending;
++import org.thunderdog.challegram.telegram.HistoryMessage;
+ import org.thunderdog.challegram.telegram.Tdlib;
+ import org.thunderdog.challegram.telegram.TdlibAccentColor;
+ import org.thunderdog.challegram.telegram.TdlibDelegate;
+@@ -637,6 +638,9 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+       return Lang.getString(sponsoredMessage.isRecommended ? R.string.RecommendedSign : R.string.SponsoredSign);
+     }
+     StringBuilder b = new StringBuilder();
++    if (msg instanceof HistoryMessage && liveEdge(true) == 0) {
++      b.append(Lang.getString(R.string.DeletedMessage)).append(" · ");
++    }
+     String signature;
+     if (isChannel() && !StringUtils.isEmpty(msg.authorSignature)) {
+       signature = msg.authorSignature;
+@@ -4848,7 +4852,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+       if (combinedMessages != null && !combinedMessages.isEmpty()) {
+         int count = 0;
+         for (TdApi.Message msg : combinedMessages) {
+-          if (msg.id <= afterMessageId) {
++          if (msg instanceof HistoryMessage || msg.id <= afterMessageId) {
+             continue;
+           }
+           if (msg.id >= beforeMessageId) {
+@@ -5014,7 +5018,26 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     return msg != null && !isFakeMessage() && !isSponsoredMessage();
+   }
+
++  // Album members can be archived independently. Pagination must use an actual live ID.
++  public final synchronized long liveEdge (boolean newest) {
++    if (combinedMessages == null) return msg instanceof HistoryMessage ? 0 : msg.id;
++    for (int i = 0; i < combinedMessages.size(); i++) {
++      TdApi.Message item = combinedMessages.get(newest ? combinedMessages.size() - i - 1 : i);
++      if (!(item instanceof HistoryMessage)) return item.id;
++    }
++    return 0;
++  }
++
++  public final synchronized boolean hasArchivedMessages () {
++    if (msg instanceof HistoryMessage) return true;
++    if (combinedMessages != null) {
++      for (TdApi.Message item : combinedMessages) if (item instanceof HistoryMessage) return true;
++    }
++    return false;
++  }
++
+   public boolean isFakeMessage () {
++    if (msg instanceof HistoryMessage && liveEdge(true) == 0) return true;
+     //noinspection WrongConstant
+     if (msg.content.getConstructor() == TdApiExt.MessageChatEvent.CONSTRUCTOR) {
+       return true;
+@@ -5030,6 +5053,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+       if (combinedMessages != null && !combinedMessages.isEmpty()) {
+         ids.ensureCapacity(ids.size() + combinedMessages.size());
+         for (TdApi.Message msg : combinedMessages) {
++          if (msg instanceof HistoryMessage) continue;
+           if (msg.id != 0 && ((afterMessageId == 0 && beforeMessageId == 0) || (msg.id > afterMessageId && msg.id < beforeMessageId))) {
+             ids.add(msg.id);
+           }
+@@ -5560,7 +5584,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   }
+
+   public boolean isUnread () {
+-    return (flags & MESSAGE_FLAG_READ) == 0 || (msg.sendingState != null);
++    return (!(msg instanceof HistoryMessage) || liveEdge(true) != 0) && ((flags & MESSAGE_FLAG_READ) == 0 || msg.sendingState != null);
+   }
+
+   public boolean checkIsUnread (boolean needMention) {
+@@ -5580,7 +5604,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     } else {
+       return false;
+     }
+-    return lastReadMessageId < getBiggestId();
++    return lastReadMessageId < liveEdge(true);
+   }
+
+   public boolean isChannel () {
+@@ -5918,7 +5942,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+
+   public boolean setUnread (long lastReadMessageId) {
+     boolean wasRead = (flags & MESSAGE_FLAG_READ) != 0;
+-    if (msg.id > lastReadMessageId) {
++    if (liveEdge(true) > lastReadMessageId) {
+       flags &= ~MESSAGE_FLAG_READ;
+       return wasRead && !noUnread();
+     } else {
+@@ -5976,7 +6000,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   private long hotTimerStart;
+
+   public void readContent () {
+-    if (!isEventLog()) {
++    if (!isEventLog() && !hasArchivedMessages()) {
+       tdlib.send(new TdApi.OpenMessageContent(msg.chatId, msg.id), tdlib.typedOkHandler());
+       if (!isOutgoing()) {
+         startHotTimer(true);
+@@ -6125,7 +6149,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   }
+
+   public boolean allowInteraction () {
+-    return !isFakeMessage() && !isEventLog() && !isThreadHeader();
++    return !hasArchivedMessages() && !isFakeMessage() && !isEventLog() && !isThreadHeader();
+   }
+
+   public boolean canReplyTo () {
+@@ -9047,6 +9071,10 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   }
+
+   public final void loadAvailableReactions (Runnable after) {
++    if (hasArchivedMessages()) {
++      runOnUiThreadOptional(after);
++      return;
++    }
+     tdlib.send(new TdApi.GetMessageAvailableReactions(msg.chatId, getSmallestId(), 25), (availableReactions, error) -> {
+       if (error != null) {
+         runOnUiThreadOptional(after);
+@@ -9063,6 +9091,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   @AnyThread
+   @NonNull
+   public TdApi.MessageProperties lastMessageProperties (long messageId) {
++    if (getMessage(messageId) instanceof HistoryMessage) return new TdApi.MessageProperties();
+     TdApi.MessageProperties properties = cachedProperties != null ? cachedProperties.get(messageId) : null;
+     if (properties == null) {
+       if (tdlib.inTdlibThread()) {
+@@ -9087,6 +9116,10 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+
+   public void loadAllMessageProperties (@Nullable Runnable after) {
+     long[] messageIds = getIds();
++    if (messageIds.length == 0) {
++      runOnUiThreadOptional(after);
++      return;
++    }
+     AtomicInteger remaining = new AtomicInteger(messageIds.length);
+     for (long messageId : messageIds) {
+       getMessageProperties(messageId, properties -> {
+@@ -9112,7 +9145,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+
+   public final void getMessageProperties (long messageId, @Nullable RunnableData<TdApi.MessageProperties> callback) {
+     TdApi.Message msg = getMessage(messageId);
+-    if (!isRealMessage()) {
++    if (msg == null || msg instanceof HistoryMessage || !isRealMessage()) {
+       if (callback != null) {
+         callback.runWithData(new TdApi.MessageProperties());
+       }
+@@ -9316,6 +9349,12 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+       return;
+     }
+
++    if (hasArchivedMessages()) {
++      leftActions.clear();
++      rightActions.clear();
++      return;
++    }
++
+     final boolean canReply = Settings.instance().needChatQuickReply() && messagesController().canWriteMessagesOrWaitingForReply() && !messagesController().needTabs() && canReplyTo();
+     final boolean canShare = Settings.instance().needChatQuickShare() && !messagesController().isSecretChat() && canBeForwarded();
+
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGMessageFile.java b/app/src/main/java/org/thunderdog/challegram/data/TGMessageFile.java
+index 225e34b2..1cdef8e5 100644
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGMessageFile.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGMessageFile.java
+@@ -33,6 +33,7 @@ import org.thunderdog.challegram.loader.ComplexReceiver;
+ import org.thunderdog.challegram.loader.DoubleImageReceiver;
+ import org.thunderdog.challegram.loader.ImageReceiver;
+ import org.thunderdog.challegram.mediaview.MediaViewThumbLocation;
++import org.thunderdog.challegram.telegram.HistoryMessage;
+ import org.thunderdog.challegram.telegram.MessageEditMediaPending;
+ import org.thunderdog.challegram.theme.Theme;
+ import org.thunderdog.challegram.tool.DrawAlgorithms;
+@@ -620,6 +621,9 @@ public class TGMessageFile extends TGMessage {
+       }
+       int contentStartY = Math.round(rectF.top + entry.getSpacingStart());
+       entry.item.component.draw(view, c, startX, contentStartY, previewReceiver, imageReceiver, backgroundColor, useBubbles() ? ColorUtils.compositeColor(contentReplaceColor, pressColor) : contentReplaceColor, entry.getVisibility(), entry.item.getCheckFactor());
++      if (getMessage(entry.item.messageId) instanceof HistoryMessage archived) {
++        MediaWrapper.drawHistoryBadge(view, c, startX + Screen.dp(12f), contentStartY + Screen.dp(12f), archived, entry.getVisibility() * alpha);
++      }
+       for (ListAnimator.Entry<TextWrapper> caption : entry.item.caption) {
+         int right = useBubbles() ? startX + getContentWidth() : startX + Math.max(entry.item.component.getWidth(), caption.item.getWidth());
+         caption.item.setCodeBlockEnd(useBubbles() ?
+@@ -796,6 +800,8 @@ public class TGMessageFile extends TGMessage {
+           res = true;
+         }
+       }
++      if (getMessage(file.messageId) instanceof HistoryMessage saved &&
++          (saved.missingMedia || saved.content instanceof TdApi.MessageDocument)) continue;
+       if (file.component.onTouchEvent(view, e)) {
+         res = true;
+       }
+diff --git a/app/src/main/java/org/thunderdog/challegram/mediaview/MediaViewController.java b/app/src/main/java/org/thunderdog/challegram/mediaview/MediaViewController.java
+index 6094d5da..abab1f2e 100644
+--- a/app/src/main/java/org/thunderdog/challegram/mediaview/MediaViewController.java
++++ b/app/src/main/java/org/thunderdog/challegram/mediaview/MediaViewController.java
+@@ -8765,6 +8765,12 @@ public class MediaViewController extends ViewController<MediaViewController.Args
+       return;
+     }
+
++    if (msg instanceof org.thunderdog.challegram.telegram.HistoryMessage) {
++      MediaStack local = new MediaStack(context.context(), context.tdlib());
++      local.set(item.setSourceMessageId(0, 0));
++      openWithStack(context, local, null, null, false);
++      return;
++    }
+     boolean allowLoadMore = !messageContainer.isSponsoredMessage() && !item.isSecret() && !item.isViewOnce();
+     TdApi.SearchMessagesFilter filter = null;
+     if (allowLoadMore) {

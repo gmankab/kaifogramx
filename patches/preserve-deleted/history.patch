@@ -1,0 +1,1149 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH 1/3] Archive message revisions and local media per account
+
+TDLib reports a deletion as a list of message IDs. A content update
+carries the replacement body. By the time either event reaches the
+chat view the previous content may already be gone. Capture each
+message in Tdlib.processUpdate before listeners can mutate the shared
+TdApi.Message. Copy the fields needed to reconstruct it so the worker
+always sees the version that triggered the update.
+
+Give each Tdlib instance a TdlibMessageHistory worker. Serialize reads
+and writes on its queue so that a restore queued after a deletion sees
+the committed change. Open HistoryStore lazily under the app's private
+no-backup directory, scoped by account slot and Telegram user ID.
+Invalidate queued work on restart or logout. Close the store on restart
+and remove the slot's archive, media and wrapped key on user cleanup.
+
+Use SQLiteOpenHelper with a composite primary key of (chat, id) in
+messages and (chat, id, version) in revisions. Index deleted rows by
+chat and message ID and add a partial index for deleted album members.
+Keep forum, thread, direct-message and saved-message topic IDs distinct
+by prefixing the stored ID with its topic type.
+
+Seed the messages table from new messages, successful sends with final
+IDs, chat last-message updates and batches of loaded history. A page
+can predate an update already in the queue, so let it fill gaps and
+complete a matching file download while preserving any existing body
+and deletion flag. This also means a missed edit cannot be recovered
+from a later page alone.
+
+Keep the sender, topic, date and forward origin in a separate header.
+HistoryMessage captures formatted text, captions, media identity and
+rendering fields for photos, videos, animations, stickers, documents,
+audio, voice notes and video notes. Store animated emoji as text.
+Use explicit type tags and sorted JSON keys. Preserve 64-bit values
+as tagged decimal strings. Compare the bodies so a changed text entity
+or attachment creates a revision while a refreshed link preview,
+reaction count or download progress leaves the revision list alone.
+
+On UpdateMessageContent, copy the previous body, timestamp and file
+reference into revisions and replace the current body in one SQLite
+transaction. Increment a per-message version counter so edits in the
+same second retain their order. UpdateMessageEdited supplies the edit
+time separately. Ignore edits with no baseline and duplicate bodies.
+
+Ignore cache evictions. Mark a saved row deleted on a permanent
+UpdateDeleteMessages regardless of who requested it. Remove the row
+and its dependent revisions on a non-permanent deletion. Skip pending
+and scheduled sends, protected content, view-once messages and messages
+with a self-destruct or auto-delete timer. Purge the chat's saved rows
+when UpdateChatHasProtectedContent enables protection.
+
+Keep a private copy of completed downloads so TDLib cache eviction
+does not discard the only copy of a previous attachment. HistoryMedia
+tracks pending file IDs through UpdateFile, including alternate photo
+sizes, without starting downloads. Copy on a separate bounded queue,
+write to a temporary file and rename it to a UUID shared by revisions
+that use the same attachment. Leave the caption readable if the source
+disappears, the queue fills or the copy exceeds the storage budget.
+
+For eligible secret chats, encrypt headers, bodies and media with an
+account key wrapped by AndroidKeyStore. Bind each AES-GCM record to
+its context. Authenticate media in 256 KiB blocks using the file name,
+total length and offset as associated data. Unlink the playback file
+before writing plaintext and give TGX a seekable /proc/self/fd path.
+Skip secret history when the key is unavailable. The SQLite lookup
+columns, including chat and message IDs, remain in clear text.
+
+Prune on first use and after 512 inserts or revisions. Keep up to
+50,000 message rows and 50,000 revision rows per account at each pass.
+Cascade parent removal to its revisions and collect file names from
+both tables. Remove unreferenced files and evict older attachments
+when their combined size exceeds the 1 GiB budget.
+
+Provide HistoryProjection for the chat loader. Merge a live page and
+its local deletions by descending ID, preferring live messages on a
+collision. Read 64 deletions and one lookahead row per range query.
+Carry the unconsumed interval and live rows into a continuation, move
+the cut around an album and fetch deleted siblings at either edge.
+Skip unreadable records and return the live page on store failure.
+
+Assited-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/HistoryMedia.java b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryMedia.java
+new file mode 100644
+index 00000000..f514ab08
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryMedia.java
+@@ -0,0 +1,178 @@
++package org.thunderdog.challegram.telegram;
++
++import android.os.ParcelFileDescriptor;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.loader.ImageFileLocal;
++
++import java.io.DataInputStream;
++import java.io.DataOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.nio.file.Files;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Comparator;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Set;
++import java.util.UUID;
++import java.util.WeakHashMap;
++import java.util.concurrent.ArrayBlockingQueue;
++import java.util.concurrent.ThreadPoolExecutor;
++import java.util.concurrent.TimeUnit;
++
++import javax.crypto.SecretKey;
++
++/** The database keeps only opaque, account-local attachment names. */
++final class HistoryMedia {
++  private static final long BUDGET = 1024L * 1024 * 1024;
++  private static final int CHUNK = 256 * 1024;
++  private final File directory;
++  private final LinkedHashMap<Integer, List<Attachment>> pending = new LinkedHashMap<>();
++  private final WeakHashMap<TdApi.File, ParcelFileDescriptor> openFiles = new WeakHashMap<>();
++  private final ThreadPoolExecutor copies = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS,
++    new ArrayBlockingQueue<>(128), new ThreadPoolExecutor.DiscardPolicy());
++  private Set<String> referenced;
++  private long bytes = -1;
++  private boolean closed;
++
++  HistoryMedia (File root) {
++    directory = new File(root, "media");
++  }
++
++  private record Attachment (String name, SecretKey key) { }
++
++  synchronized String retain (HistoryMessage.Body content, String name, SecretKey key) {
++    TdApi.File file = content.file;
++    if (file == null) return null;
++    if (name == null) name = UUID.randomUUID().toString();
++    if (referenced != null) referenced.add(name);
++    Attachment attachment = new Attachment(name, key);
++    if (content.photoIds != null) {
++      for (int id : content.photoIds) await(id, attachment);
++    } else if (new File(directory, name).isFile()) {
++      return name;
++    }
++    if (file.local.isDownloadingCompleted) copy(file.local.path, attachment);
++    else await(file.id, attachment);
++    return name;
++  }
++
++  private void await (int id, Attachment attachment) {
++    List<Attachment> waiting = pending.computeIfAbsent(id, ignored -> new ArrayList<>());
++    if (!waiting.contains(attachment)) waiting.add(attachment);
++    if (pending.size() > 4096) pending.remove(pending.keySet().iterator().next());
++  }
++
++  void completed (int fileId, String path) {
++    List<Attachment> waiting = pending.remove(fileId);
++    if (waiting != null) for (Attachment item : waiting) copy(path, item);
++  }
++
++  private synchronized void copy (String path, Attachment item) {
++    if (closed || path.isEmpty()) return;
++    copies.execute(() -> {
++      File target = new File(directory, item.name), temp = new File(directory, item.name + ".tmp");
++      try {
++        File source = new File(path);
++        long length = source.length();
++        if (length <= 0 || length > BUDGET || length <= target.length()) return;
++        synchronized (this) {
++          if (closed || (!directory.isDirectory() && !directory.mkdirs())) return;
++        }
++        if (item.key == null) {
++          Files.copy(source.toPath(), temp.toPath());
++          if (temp.length() != length) return;
++        } else {
++          try (DataInputStream input = new DataInputStream(new FileInputStream(source));
++               DataOutputStream output = new DataOutputStream(new FileOutputStream(temp))) {
++            output.writeLong(length);
++            transfer(input, output, item, length, true);
++          }
++        }
++        synchronized (this) {
++          long oldSize = target.length();
++          if (!closed && (referenced == null || referenced.contains(item.name)) && temp.renameTo(target)) {
++            if (bytes >= 0) bytes += target.length() - oldSize;
++            if (bytes < 0 || bytes > BUDGET) trim(null);
++          }
++        }
++      } catch (Exception ignored) {
++        // A cache eviction or full disk leaves a usable caption and a missing attachment.
++      } finally {
++        temp.delete();
++      }
++    });
++  }
++
++  // Authenticate independently bounded blocks. Bind the name, length and offset so that
++  // truncating or reordering a video fails before exposing a file to the media viewer.
++  private static void transfer (DataInputStream in, DataOutputStream out, Attachment item, long length, boolean encrypt) throws Exception {
++    if (length <= 0 || length > BUDGET) throw new IOException("Invalid archived file length");
++    for (long offset = 0; offset < length; offset += CHUNK) {
++      if (Thread.interrupted()) throw new IOException("Archive closed");
++      String context = item.name + "/" + length + "/" + offset;
++      byte[] block = new byte[(int) Math.min(CHUNK, length - offset) + (encrypt ? 0 : 28)];
++      in.readFully(block);
++      out.write(encrypt ? HistoryPrivacy.seal(item.key, context, block) : HistoryPrivacy.open(item.key, context, block));
++    }
++    if (in.read() != -1) throw new IOException("Unexpected archived file length");
++  }
++
++  TdApi.File resolve (String name, SecretKey key) {
++    if (name == null || !name.matches("[a-f0-9-]{36}")) return null;
++    File file = new File(directory, name);
++    if (!file.isFile()) return null;
++    if (key == null) return ImageFileLocal.newFakeLocalFile(file.getPath(), file.length());
++    // Give TGX a seekable file for playback. Unlink it before writing any plaintext.
++    ParcelFileDescriptor fd = null;
++    try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
++      long length = in.readLong();
++      File temp = File.createTempFile("view", ".tmp", directory);
++      fd = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_WRITE);
++      if (!temp.delete()) throw new IOException("Cannot unlink preview");
++      String path = "/proc/self/fd/" + fd.getFd();
++      try (FileOutputStream out = new FileOutputStream(path)) {
++        transfer(in, new DataOutputStream(out), new Attachment(name, key), length, false);
++      }
++      TdApi.File local = ImageFileLocal.newFakeLocalFile(path, length);
++      openFiles.put(local, fd);
++      return local;
++    } catch (Exception ignored) {
++      if (fd != null) try { fd.close(); } catch (IOException unused) { }
++      return null;
++    }
++  }
++
++  synchronized void trim (Set<String> referenced) {
++    if (referenced != null) {
++      // A chat can become protected while its downloads are pending or in progress.
++      this.referenced = referenced;
++      for (List<Attachment> waiting : pending.values()) waiting.removeIf(item -> !referenced.contains(item.name));
++      pending.values().removeIf(List::isEmpty);
++    }
++    File[] files = directory.listFiles();
++    if (files == null) return;
++    Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
++    long used = 0;
++    for (File file : files) {
++      if (file.getName().endsWith(".tmp") && copies.getActiveCount() > 0) continue;
++      if ((referenced != null && !referenced.contains(file.getName())) || used + file.length() > BUDGET) file.delete();
++      else used += file.length();
++    }
++    bytes = used;
++  }
++
++  synchronized void close () {
++    closed = true;
++    copies.shutdownNow();
++    pending.clear();
++    for (ParcelFileDescriptor fd : openFiles.values()) {
++      try { fd.close(); } catch (IOException ignored) { }
++    }
++    openFiles.clear();
++  }
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/HistoryMessage.java b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryMessage.java
+new file mode 100644
+index 00000000..94e51f25
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryMessage.java
+@@ -0,0 +1,245 @@
++package org.thunderdog.challegram.telegram;
++
++import android.os.Bundle;
++import android.util.Base64;
++
++import org.drinkless.tdlib.TdApi;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.nio.charset.StandardCharsets;
++import java.util.Iterator;
++import java.util.TreeSet;
++
++import tgx.td.Td;
++
++/** A display-only message. Never put one in TDLib's cache or send its ID to TDLib. */
++public final class HistoryMessage extends TdApi.Message {
++  public boolean missingMedia;
++
++  public static boolean eligible (TdApi.Message m) {
++    return !(m instanceof HistoryMessage) && m.id != 0 && m.sendingState == null &&
++      m.schedulingState == null && m.canBeSaved && m.selfDestructType == null &&
++      m.selfDestructIn == 0 && m.autoDeleteIn == 0 && m.ephemeralMessageId == 0 &&
++      m.ephemeralContent == null && !Td.isSecret(m.content);
++  }
++
++  // Capture immutable primitive fields before the other TDLib listeners mutate the message.
++  static Bundle header (TdApi.Message m) {
++    Bundle b = new Bundle();
++    Td.put(b, "sender", m.senderId);
++    Td.put(b, "receiver", m.receiverId);
++    Td.put(b, "topic", m.topicId);
++    b.putInt("date", m.date);
++    b.putBoolean("out", m.isOutgoing);
++    b.putBoolean("post", m.isChannelPost);
++    b.putString("signature", m.authorSignature);
++    b.putString("tag", m.senderTag);
++    if (m.forwardInfo != null) {
++      TdApi.MessageOrigin origin = m.forwardInfo.origin;
++      b.putInt("forwardDate", m.forwardInfo.date);
++      if (origin instanceof TdApi.MessageOriginUser user) {
++        b.putLong("user", user.senderUserId);
++      } else if (origin instanceof TdApi.MessageOriginHiddenUser hidden) {
++        b.putString("hidden", hidden.senderName);
++      } else if (origin instanceof TdApi.MessageOriginChat chat) {
++        b.putLong("chat", chat.senderChatId);
++        b.putString("author", chat.authorSignature);
++      } else if (origin instanceof TdApi.MessageOriginChannel channel) {
++        b.putLong("channel", channel.chatId);
++        b.putLong("postId", channel.messageId);
++        b.putString("author", channel.authorSignature);
++      }
++    }
++    return b;
++  }
++
++  private static TdApi.MessageOrigin origin (Bundle b) {
++    if (b.containsKey("user")) return new TdApi.MessageOriginUser(b.getLong("user"));
++    if (b.containsKey("hidden")) return new TdApi.MessageOriginHiddenUser(b.getString("hidden"));
++    if (b.containsKey("chat")) return new TdApi.MessageOriginChat(b.getLong("chat"), b.getString("author", ""));
++    if (b.containsKey("channel")) return new TdApi.MessageOriginChannel(b.getLong("channel"), b.getLong("postId"), b.getString("author", ""));
++    return null;
++  }
++
++  static final class Body {
++    final Bundle fields = new Bundle();
++    final TdApi.File file;
++    int[] photoIds;
++
++    // TDLib constructor IDs change when fields are added. Keep our storage tags stable.
++    Body (String type, TdApi.MessageContent content, TdApi.File file) {
++      this.file = file == null ? null : Td.copyOf(file);
++      fields.putString("type", type);
++      Td.put(fields, "text", Td.textOrCaption(content));
++      if (file != null) {
++        fields.putString("media", file.remote.uniqueId.isEmpty() ? "local-" + file.id : file.remote.uniqueId);
++      }
++    }
++
++    void dimensions (int width, int height, boolean spoiler, boolean above) {
++      fields.putInt("w", width);
++      fields.putInt("h", height);
++      fields.putBoolean("spoiler", spoiler);
++      fields.putBoolean("above", above);
++    }
++
++    void describe (String name, String mime, int duration) {
++      fields.putString("name", name);
++      fields.putString("mime", mime);
++      fields.putInt("duration", duration);
++    }
++  }
++
++  static Body capture (TdApi.MessageContent content) {
++    if (content instanceof TdApi.MessageAnimatedEmoji) {
++      content = new TdApi.MessageText(Td.textOrCaption(content), null, null);
++    }
++    if (content instanceof TdApi.MessageText) return new Body("text", content, null);
++    if (Td.isSecret(content)) return null;
++    if (content instanceof TdApi.MessagePhoto p) {
++      TdApi.PhotoSize size = Td.findBiggest(p.photo);
++      if (size == null) return null;
++      // Use one identity for all resolutions. TGX may download a smaller size later.
++      TdApi.PhotoSize local = null;
++      for (TdApi.PhotoSize s : p.photo.sizes) {
++        if (s.photo.local.isDownloadingCompleted && (local == null || s.width > local.width)) local = s;
++      }
++      Body b = new Body("photo", content, local != null ? local.photo : size.photo);
++      b.fields.putString("media", size.photo.remote.uniqueId.isEmpty() ? "local-" + size.photo.id : size.photo.remote.uniqueId);
++      int savedWidth = local == null ? 0 : local.width;
++      b.photoIds = java.util.Arrays.stream(p.photo.sizes)
++        .filter(s -> s.photo.id != b.file.id && s.width > savedWidth)
++        .mapToInt(s -> s.photo.id).toArray();
++      b.dimensions(size.width, size.height, p.hasSpoiler, p.showCaptionAboveMedia);
++      return b;
++    }
++    Body b;
++    if (content instanceof TdApi.MessageSticker s) {
++      b = new Body("sticker", content, s.sticker.sticker);
++      b.dimensions(s.sticker.width, s.sticker.height, false, false);
++      b.fields.putString("emoji", s.sticker.emoji);
++      b.fields.putLong("sticker", s.sticker.id);
++      b.fields.putString("format", s.sticker.format instanceof TdApi.StickerFormatTgs ? "tgs" :
++        s.sticker.format instanceof TdApi.StickerFormatWebm ? "webm" : "webp");
++    } else if (content instanceof TdApi.MessageVideo v) {
++      b = new Body("video", content, v.video.video);
++      b.dimensions(v.video.width, v.video.height, v.hasSpoiler, v.showCaptionAboveMedia);
++      b.describe(v.video.fileName, v.video.mimeType, v.video.duration);
++    } else if (content instanceof TdApi.MessageAnimation a) {
++      b = new Body("animation", content, a.animation.animation);
++      b.dimensions(a.animation.width, a.animation.height, a.hasSpoiler, a.showCaptionAboveMedia);
++      b.describe(a.animation.fileName, a.animation.mimeType, a.animation.duration);
++    } else if (content instanceof TdApi.MessageDocument d) {
++      b = new Body("document", content, d.document.document);
++      b.describe(d.document.fileName, d.document.mimeType, 0);
++    } else if (content instanceof TdApi.MessageAudio a) {
++      b = new Body("audio", content, a.audio.audio);
++      b.describe(a.audio.fileName, a.audio.mimeType, a.audio.duration);
++      b.fields.putString("title", a.audio.title);
++      b.fields.putString("artist", a.audio.performer);
++    } else if (content instanceof TdApi.MessageVoiceNote v) {
++      b = new Body("voice", content, v.voiceNote.voice);
++      b.describe("", v.voiceNote.mimeType, v.voiceNote.duration);
++      b.fields.putString("wave", Base64.encodeToString(v.voiceNote.waveform, Base64.NO_WRAP));
++    } else if (content instanceof TdApi.MessageVideoNote v) {
++      b = new Body("round", content, v.videoNote.video);
++      b.describe("", "", v.videoNote.duration);
++      b.fields.putInt("size", v.videoNote.length);
++      b.fields.putString("wave", Base64.encodeToString(v.videoNote.waveform, Base64.NO_WRAP));
++    } else {
++      return null;
++    }
++    return b;
++  }
++
++  // Stable, sorted keys make comparison independent of Bundle ordering. Keep 64-bit
++  // values distinct from int fields even when an identifier happens to be small.
++  static byte[] encode (Bundle b) throws JSONException {
++    JSONObject json = new JSONObject();
++    for (String key : new TreeSet<>(b.keySet())) {
++      Object value = b.get(key);
++      if (value instanceof Long) json.put("#" + key, value.toString());
++      else json.put(key, value);
++    }
++    return json.toString().getBytes(StandardCharsets.UTF_8);
++  }
++
++  static Bundle decode (byte[] bytes) throws JSONException {
++    JSONObject json = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
++    Bundle b = new Bundle();
++    for (Iterator<String> it = json.keys(); it.hasNext();) {
++      String key = it.next();
++      Object value = json.get(key);
++      if (key.startsWith("#")) b.putLong(key.substring(1), Long.parseLong((String) value));
++      else if (value instanceof Boolean flag) b.putBoolean(key, flag);
++      else if (value instanceof Number number) b.putInt(key, number.intValue());
++      else b.putString(key, (String) value);
++    }
++    return b;
++  }
++
++  HistoryMessage (long chatId, long id, long album, int edited, Bundle header, Bundle body, TdApi.File file) {
++    this.chatId = chatId;
++    this.id = id;
++    this.mediaAlbumId = album;
++    this.editDate = edited;
++    this.senderId = Td.restoreMessageSender(header, "sender");
++    this.receiverId = Td.restoreMessageSender(header, "receiver");
++    this.topicId = Td.restoreMessageTopic(header, "topic");
++    this.isOutgoing = header.getBoolean("out");
++    this.canBeSaved = !tgx.td.ChatId.isSecret(chatId);
++    this.isChannelPost = header.getBoolean("post");
++    this.authorSignature = header.getString("signature", "");
++    this.senderTag = header.getString("tag", "");
++    this.date = header.getInt("date");
++    this.unreadReactions = new TdApi.UnreadReaction[0];
++    this.summaryLanguageCode = "";
++    TdApi.MessageOrigin origin = origin(header);
++    if (origin != null) this.forwardInfo = new TdApi.MessageForwardInfo(origin, header.getInt("forwardDate"), null, "");
++    this.content = restore(body, file);
++  }
++
++  private TdApi.MessageContent restore (Bundle b, TdApi.File file) {
++    TdApi.FormattedText text = Td.restoreFormattedText(b, "text");
++    if (text == null) text = new TdApi.FormattedText("", new TdApi.TextEntity[0]);
++    String type = b.getString("type", "");
++    if (type.equals("text")) return new TdApi.MessageText(text, null, null);
++    missingMedia = file == null;
++    if (missingMedia) {
++      file = new TdApi.File(0, 0, 0, new TdApi.LocalFile("", false, false, false, false, 0, 0, 0),
++        new TdApi.RemoteFile("", "", false, false, 0));
++    }
++    int w = b.getInt("w"), h = b.getInt("h"), duration = b.getInt("duration");
++    String name = b.getString("name", ""), mime = b.getString("mime", "");
++    boolean above = b.getBoolean("above"), spoiler = b.getBoolean("spoiler");
++    if (type.equals("sticker")) {
++      String emoji = b.getString("emoji", "");
++      if (missingMedia) return new TdApi.MessageText(new TdApi.FormattedText(emoji, new TdApi.TextEntity[0]), null, null);
++      TdApi.StickerFormat format = switch (b.getString("format", "")) {
++        case "tgs" -> new TdApi.StickerFormatTgs();
++        case "webm" -> new TdApi.StickerFormatWebm();
++        default -> new TdApi.StickerFormatWebp();
++      };
++      return new TdApi.MessageSticker(new TdApi.Sticker(b.getLong("sticker"), 0, w, h, emoji, format,
++        new TdApi.StickerFullTypeRegular(null), null, file), false);
++    }
++    return switch (type) {
++      case "photo" -> new TdApi.MessagePhoto(new TdApi.Photo(false, null,
++        new TdApi.PhotoSize[] {new TdApi.PhotoSize("x", file, w, h, new int[0])}), null, text, above, spoiler, false);
++      case "video" -> new TdApi.MessageVideo(
++        new TdApi.Video(duration, w, h, name, mime, false, false, null, null, file),
++        new TdApi.AlternativeVideo[0], new TdApi.VideoStoryboard[0], null, 0, text, above, spoiler, false);
++      case "animation" -> new TdApi.MessageAnimation(
++        new TdApi.Animation(duration, w, h, name, mime, false, null, null, file), text, above, spoiler, false);
++      case "document" -> new TdApi.MessageDocument(new TdApi.Document(name, mime, null, null, file), text);
++      case "audio" -> new TdApi.MessageAudio(
++        new TdApi.Audio(duration, b.getString("title", ""), b.getString("artist", ""), name, mime, null, null, new TdApi.Thumbnail[0], file), text);
++      case "voice" -> new TdApi.MessageVoiceNote(
++        new TdApi.VoiceNote(duration, Base64.decode(b.getString("wave"), Base64.NO_WRAP), mime, null, file), text, true);
++      case "round" -> new TdApi.MessageVideoNote(
++        new TdApi.VideoNote(duration, Base64.decode(b.getString("wave"), Base64.NO_WRAP), b.getInt("size"), null, null, null, file), true, false);
++      default -> throw new IllegalArgumentException("Unknown local message format");
++    };
++  }
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/HistoryPrivacy.java b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryPrivacy.java
+new file mode 100644
+index 00000000..25d8a74e
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryPrivacy.java
+@@ -0,0 +1,96 @@
++package org.thunderdog.challegram.telegram;
++
++import android.security.keystore.KeyGenParameterSpec;
++import android.security.keystore.KeyProperties;
++
++import java.io.File;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.security.GeneralSecurityException;
++import java.security.KeyStore;
++import java.security.SecureRandom;
++import java.util.Arrays;
++
++import javax.crypto.Cipher;
++import javax.crypto.KeyGenerator;
++import javax.crypto.SecretKey;
++import javax.crypto.spec.GCMParameterSpec;
++import javax.crypto.spec.SecretKeySpec;
++
++/** Only the device wrapping key survives logout. ATL doesn't implement KeyStore.deleteEntry. */
++final class HistoryPrivacy {
++  private final File wrapped;
++  private SecretKey key;
++
++  HistoryPrivacy (File directory) {
++    wrapped = new File(directory, "secret.key");
++  }
++
++  private static synchronized SecretKey deviceKey (boolean create) throws GeneralSecurityException, IOException {
++    String alias = "tgx-local-history-v1";
++    KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
++    keys.load(null);
++    SecretKey key = (SecretKey) keys.getKey(alias, null);
++    if (key == null && create) {
++      KeyGenerator generator = KeyGenerator.getInstance("AES", "AndroidKeyStore");
++      generator.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
++        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
++        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
++      generator.generateKey();
++      // Some desktop keyrings can reject a write without throwing an exception.
++      key = (SecretKey) keys.getKey(alias, null);
++    }
++    if (key == null) throw new GeneralSecurityException("History key unavailable");
++    return key;
++  }
++
++  SecretKey key () throws GeneralSecurityException, IOException {
++    if (key == null) {
++      boolean create = !wrapped.exists();
++      SecretKey wrapping = deviceKey(create);
++      String account = wrapped.getParentFile().getName();
++      if (create) {
++        KeyGenerator generator = KeyGenerator.getInstance("AES");
++        generator.init(256);
++        File temp = new File(wrapped.getParent(), "secret.tmp");
++        Files.write(temp.toPath(), seal(wrapping, account, generator.generateKey().getEncoded()));
++        if (!temp.renameTo(wrapped)) throw new IOException("Cannot publish history key");
++      }
++      key = new SecretKeySpec(open(wrapping, account, Files.readAllBytes(wrapped.toPath())), "AES");
++    }
++    return key;
++  }
++
++  private static Cipher cipher (SecretKey key, String name, byte[] encrypted) throws GeneralSecurityException {
++    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
++    if (encrypted == null) {
++      if (key instanceof SecretKeySpec) {
++        // ATL's software provider chooses a different IV size by default.
++        byte[] nonce = new byte[12];
++        new SecureRandom().nextBytes(nonce);
++        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
++      } else {
++        cipher.init(Cipher.ENCRYPT_MODE, key);
++        if (cipher.getIV().length != 12) throw new GeneralSecurityException("Invalid IV size");
++      }
++    } else {
++      if (encrypted.length < 28) throw new GeneralSecurityException("Truncated history record");
++      cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, encrypted, 0, 12));
++    }
++    cipher.updateAAD(name.getBytes(StandardCharsets.UTF_8));
++    return cipher;
++  }
++
++  static byte[] seal (SecretKey key, String name, byte[] bytes) throws GeneralSecurityException {
++    Cipher cipher = cipher(key, name, null);
++    byte[] result = Arrays.copyOf(cipher.getIV(), 12 + cipher.getOutputSize(bytes.length));
++    int written = cipher.doFinal(bytes, 0, bytes.length, result, 12);
++    if (written + 12 != result.length) throw new GeneralSecurityException("Incomplete history record");
++    return result;
++  }
++
++  static byte[] open (SecretKey key, String name, byte[] bytes) throws GeneralSecurityException {
++    return cipher(key, name, bytes).doFinal(bytes, 12, bytes.length - 12);
++  }
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/HistoryProjection.java b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryProjection.java
+new file mode 100644
+index 00000000..18bf9c7c
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryProjection.java
+@@ -0,0 +1,101 @@
++package org.thunderdog.challegram.telegram;
++
++import org.drinkless.tdlib.TdApi;
++
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.List;
++import java.util.TreeMap;
++
++import me.vkryl.core.collection.LongSet;
++import tgx.td.Td;
++
++/** A live TDLib page and its local gap. Only the display sequence contains archived IDs. */
++public final class HistoryProjection {
++  private static final int LIMIT = 64;
++  private final long chat;
++  private final TdApi.MessageTopic topic;
++  private final boolean newer;
++  private final long min, max;
++  TdApi.Message[] live;
++  private HistoryProjection next;
++  private boolean continuation;
++
++  public HistoryProjection (long chat, TdApi.MessageTopic topic, TdApi.Message[] live, long anchor, boolean newer, boolean latest) {
++    this(chat, topic, live, newer,
++      newer ? anchor + 1 : live.length == 0 ? Long.MIN_VALUE : live[live.length - 1].id,
++      latest ? Long.MAX_VALUE : !newer && anchor != 0 ? anchor - 1 : live.length == 0 ? Long.MAX_VALUE : live[0].id);
++  }
++
++  private HistoryProjection (long chat, TdApi.MessageTopic topic, TdApi.Message[] live, boolean newer, long min, long max) {
++    this.chat = chat;
++    this.topic = topic;
++    this.live = live;
++    this.newer = newer;
++    this.min = min;
++    this.max = max;
++  }
++
++  // Only called before this page is handed to the history worker.
++  public void excludeDeleted (LongSet ids) {
++    if (!ids.isEmpty()) live = Arrays.stream(live).filter(m -> !ids.has(m.id)).toArray(TdApi.Message[]::new);
++  }
++
++  boolean isContinuation () {
++    return continuation;
++  }
++
++  public boolean exhausted () {
++    return next == null && live.length == 0;
++  }
++
++  public HistoryProjection next () {
++    return next;
++  }
++
++  private void include (TreeMap<Long, TdApi.Message> items, List<HistoryMessage> deleted) {
++    for (HistoryMessage m : deleted) {
++      if (topic == null || Td.equalsTo(topic, m.topicId)) items.putIfAbsent(m.id, m);
++    }
++  }
++
++  TdApi.Message[] merge (HistoryStore store) throws Exception {
++    TreeMap<Long, TdApi.Message> items = new TreeMap<>(Collections.reverseOrder());
++    List<HistoryMessage> deleted = store.deleted(chat, min, max, newer, LIMIT + 1, topic);
++    TdApi.Message[] visible = live;
++    if (deleted.size() > LIMIT) {
++      // A run of deletions can exceed the entire live page. Drain it in bounded chunks
++      // before asking TDLib for more. Never use a deleted ID as a GetChatHistory anchor.
++      HistoryMessage boundary = deleted.get(LIMIT);
++      long cut = boundary.id;
++      if (boundary.mediaAlbumId != 0) {
++        // Put the entire album on the next page, including any live siblings.
++        for (TdApi.Message m : live) {
++          if (m.mediaAlbumId == boundary.mediaAlbumId) cut = newer ? Math.min(cut, m.id) : Math.max(cut, m.id);
++        }
++        for (TdApi.Message m : deleted) {
++          if (m.mediaAlbumId == boundary.mediaAlbumId) cut = newer ? Math.min(cut, m.id) : Math.max(cut, m.id);
++        }
++      }
++      while (!deleted.isEmpty() && (newer ? deleted.get(deleted.size() - 1).id >= cut : deleted.get(deleted.size() - 1).id <= cut)) {
++        deleted.remove(deleted.size() - 1);
++      }
++      int split = 0;
++      while (split < live.length && (newer ? live[split].id >= cut : live[split].id > cut)) split++;
++      TdApi.Message[] high = Arrays.copyOfRange(live, 0, split);
++      TdApi.Message[] low = Arrays.copyOfRange(live, split, live.length);
++      visible = newer ? low : high;
++      next = new HistoryProjection(chat, topic, newer ? high : low, newer, newer ? cut : min, newer ? max : cut);
++      next.continuation = true;
++    }
++    for (TdApi.Message item : visible) items.put(item.id, item);
++    include(items, deleted);
++    if (!items.isEmpty()) {
++      long first = items.firstEntry().getValue().mediaAlbumId;
++      long last = items.lastEntry().getValue().mediaAlbumId;
++      if (first != 0) include(items, store.album(chat, first));
++      if (last != 0 && last != first) include(items, store.album(chat, last));
++    }
++    return items.values().toArray(new TdApi.Message[0]);
++  }
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/HistoryStore.java b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryStore.java
+new file mode 100644
+index 00000000..9754f587
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/HistoryStore.java
+@@ -0,0 +1,192 @@
++package org.thunderdog.challegram.telegram;
++
++import android.content.Context;
++import android.database.Cursor;
++import android.database.sqlite.SQLiteDatabase;
++import android.database.sqlite.SQLiteOpenHelper;
++import android.os.Bundle;
++
++import org.drinkless.tdlib.TdApi;
++
++import java.io.File;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++
++import javax.crypto.SecretKey;
++
++import tgx.td.ChatId;
++
++/** One database per login. All access is serialized by TdlibMessageHistory. */
++final class HistoryStore extends SQLiteOpenHelper {
++  private final HistoryPrivacy privacy;
++  final HistoryMedia media;
++  private static final int PRUNE_INTERVAL = 512;
++  private int changes = PRUNE_INTERVAL; // Also clean up after an interrupted session.
++  private boolean removed;
++
++  HistoryStore (Context context, File root) {
++    super(context, new File(root, "history.db").getPath(), null, 1);
++    privacy = new HistoryPrivacy(root);
++    media = new HistoryMedia(root);
++  }
++
++  @Override public void onConfigure (SQLiteDatabase db) {
++    db.setForeignKeyConstraintsEnabled(true);
++  }
++
++  @Override public void onCreate (SQLiteDatabase db) {
++    db.execSQL("CREATE TABLE messages (chat INTEGER, id INTEGER, album INTEGER, topic TEXT, header BLOB NOT NULL, " +
++      "version INTEGER DEFAULT 0, edited INTEGER, body BLOB NOT NULL, file TEXT, deleted INTEGER DEFAULT 0, PRIMARY KEY(chat,id))");
++    db.execSQL("CREATE INDEX deleted_messages ON messages(chat,deleted,id)");
++    db.execSQL("CREATE INDEX deleted_albums ON messages(chat,album) WHERE album<>0 AND deleted=1");
++    db.execSQL("CREATE TABLE revisions (chat INTEGER, id INTEGER, version INTEGER, edited INTEGER, body BLOB NOT NULL, file TEXT, " +
++      "PRIMARY KEY(chat,id,version), FOREIGN KEY(chat,id) REFERENCES messages(chat,id) ON DELETE CASCADE)");
++  }
++
++  @Override public void onUpgrade (SQLiteDatabase db, int from, int to) {
++    throw new IllegalStateException("Unsupported history schema");
++  }
++
++  private static String topicKey (TdApi.MessageTopic topic) {
++    if (topic instanceof TdApi.MessageTopicThread t) return "t" + t.messageThreadId;
++    if (topic instanceof TdApi.MessageTopicForum t) return "f" + t.forumTopicId;
++    if (topic instanceof TdApi.MessageTopicDirectMessages t) return "d" + t.directMessagesChatTopicId;
++    if (topic instanceof TdApi.MessageTopicSavedMessages t) return "s" + t.savedMessagesTopicId;
++    return "";
++  }
++
++  private SecretKey key (long chat) throws Exception {
++    return ChatId.isSecret(chat) ? privacy.key() : null;
++  }
++
++  private static byte[] seal (SecretKey key, String name, byte[] bytes) throws Exception {
++    return key == null ? bytes : HistoryPrivacy.seal(key, name, bytes);
++  }
++
++  private static byte[] open (SecretKey key, String name, byte[] bytes) throws Exception {
++    return key == null ? bytes : HistoryPrivacy.open(key, name, bytes);
++  }
++
++  // A history page may predate an update already received on the TDLib thread. Seed only
++  // unknown records. Replaying the page may still complete a previously missing download.
++  void save (long chat, long id, long album, int edited, Bundle header, HistoryMessage.Body content) throws Exception {
++    SQLiteDatabase db = getWritableDatabase();
++    String[] args = {Long.toString(chat), Long.toString(id)};
++    String prefix = chat + "/" + id + "/";
++    try (Cursor row = db.rawQuery("SELECT version,body,file,deleted FROM messages WHERE chat=? AND id=?", args)) {
++      boolean found = row.moveToFirst();
++      if (!found && header == null) return;
++      SecretKey key = key(chat);
++      if (!found) {
++        String file = media.retain(content, null, key);
++        db.execSQL("INSERT INTO messages(chat,id,album,topic,header,edited,body,file) VALUES(?,?,?,?,?,?,?,?)",
++          new Object[]{chat, id, album, topicKey(tgx.td.Td.restoreMessageTopic(header, "topic")), seal(key, prefix + "header", HistoryMessage.encode(header)), edited,
++            seal(key, prefix + 0, HistoryMessage.encode(content.fields)), file});
++        changes++;
++        return;
++      }
++      if (row.getInt(3) != 0 || (header != null && content.file == null)) return;
++      int version = row.getInt(0);
++      byte[] previous = open(key, prefix + version, row.getBlob(1));
++      boolean sameFile = content.file != null && content.fields.getString("media").equals(HistoryMessage.decode(previous).getString("media"));
++      String file = sameFile ? media.retain(content, row.getString(2), key) : null;
++      if (header != null) return;
++      byte[] next = HistoryMessage.encode(content.fields);
++      if (Arrays.equals(previous, next)) return;
++      if (!sameFile) file = media.retain(content, null, key);
++      db.beginTransaction();
++      try {
++        db.execSQL("INSERT INTO revisions SELECT chat,id,version,edited,body,file FROM messages WHERE chat=? AND id=?", args);
++        db.execSQL("UPDATE messages SET version=version+1,edited=?,body=?,file=? WHERE chat=? AND id=?",
++          new Object[]{System.currentTimeMillis() / 1000L, seal(key, prefix + (version + 1), next), file, chat, id});
++        db.setTransactionSuccessful();
++        changes++;
++      } finally {
++        db.endTransaction();
++      }
++    }
++  }
++
++  void edited (long chat, long id, int date) {
++    getWritableDatabase().execSQL("UPDATE messages SET edited=? WHERE chat=? AND id=? AND deleted=0", new Object[]{date, chat, id});
++  }
++
++  void deleted (long chat, long[] ids, boolean permanent) {
++    SQLiteDatabase db = getWritableDatabase();
++    db.beginTransaction();
++    try {
++      for (long id : ids) {
++        if (permanent) db.execSQL("UPDATE messages SET deleted=1 WHERE chat=? AND id=?", new Object[]{chat, id});
++        else removed |= db.delete("messages", "chat=? AND id=?", new String[]{Long.toString(chat), Long.toString(id)}) != 0;
++      }
++      db.setTransactionSuccessful();
++    } finally {
++      db.endTransaction();
++    }
++  }
++
++  void forgetChat (long chat) {
++    getWritableDatabase().execSQL("DELETE FROM messages WHERE chat=?", new Object[]{chat});
++    prune(true);
++  }
++
++  private List<HistoryMessage> read (long chat, String query, String... args) throws Exception {
++    List<HistoryMessage> result = new ArrayList<>();
++    try (Cursor c = getReadableDatabase().rawQuery(query, args)) {
++      if (!c.moveToFirst()) return result;
++      SecretKey key = key(chat);
++      do {
++        try {
++          long id = c.getLong(0);
++          String prefix = chat + "/" + id + "/";
++          Bundle header = HistoryMessage.decode(open(key, prefix + "header", c.getBlob(2)));
++          Bundle body = HistoryMessage.decode(open(key, prefix + c.getInt(3), c.getBlob(5)));
++          result.add(new HistoryMessage(chat, id, c.getLong(1), c.getInt(4), header, body, media.resolve(c.getString(6), key)));
++        } catch (Exception ignored) {
++          // One damaged attachment or incompatible revision must not hide the live page.
++        }
++      } while (c.moveToNext());
++    }
++    return result;
++  }
++
++  List<HistoryMessage> deleted (long chat, long min, long max, boolean ascending, int limit, TdApi.MessageTopic topic) throws Exception {
++    String key = topicKey(topic);
++    return read(chat, "SELECT id,album,header,version,edited,body,file FROM messages " +
++      "WHERE chat=? AND deleted=1 AND id BETWEEN ? AND ? AND (?='' OR topic=?) ORDER BY id " + (ascending ? "ASC" : "DESC") + " LIMIT ?",
++      Long.toString(chat), Long.toString(min), Long.toString(max), key, key, Integer.toString(limit));
++  }
++
++  List<HistoryMessage> album (long chat, long album) throws Exception {
++    return read(chat, "SELECT id,album,header,version,edited,body,file FROM messages " +
++      "WHERE chat=? AND deleted=1 AND album<>0 AND album=? ORDER BY id DESC LIMIT 10", Long.toString(chat), Long.toString(album));
++  }
++
++  List<HistoryMessage> revisions (long chat, long id) throws Exception {
++    return read(chat, "SELECT m.id,m.album,m.header,r.version,r.edited,r.body,r.file FROM revisions r " +
++      "JOIN messages m ON m.chat=r.chat AND m.id=r.id WHERE r.chat=? AND r.id=? ORDER BY r.version DESC",
++      Long.toString(chat), Long.toString(id));
++  }
++
++  void prune (boolean force) {
++    if (!force && !removed && changes < PRUNE_INTERVAL) return;
++    changes = 0;
++    removed = false;
++    SQLiteDatabase db = getWritableDatabase();
++    db.execSQL("DELETE FROM messages WHERE rowid IN (SELECT rowid FROM messages ORDER BY rowid DESC LIMIT -1 OFFSET 50000)");
++    db.execSQL("DELETE FROM revisions WHERE rowid IN (SELECT rowid FROM revisions ORDER BY rowid DESC LIMIT -1 OFFSET 50000)");
++    Set<String> names = new HashSet<>();
++    try (Cursor c = db.rawQuery("SELECT file FROM messages WHERE file IS NOT NULL UNION SELECT file FROM revisions WHERE file IS NOT NULL", null)) {
++      while (c.moveToNext()) names.add(c.getString(0));
++    }
++    media.trim(names);
++  }
++
++  @Override public void close () {
++    media.close();
++    super.close();
++  }
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+index f1db6151..913fb65a 100644
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -476,6 +476,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+   private final TdlibSingleton<TdApi.Stickers> genericReactionEffects;
+   private final TdlibListeners listeners;
+   private final TdlibFilesManager filesManager;
++  private final TdlibMessageHistory history;
+   private final TdlibStatusManager statusManager;
+   private final TdlibContactManager contactManager;
+   private final TdlibQuickAckManager quickAckManager;
+@@ -608,6 +609,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+       ms = SystemClock.uptimeMillis();
+     }
+     this.filesManager = new TdlibFilesManager(this);
++    this.history = new TdlibMessageHistory(this);
+     if (needMeasure) {
+       Log.v("INITIALIZATION: Tdlib.filesManager -> %dms", SystemClock.uptimeMillis() - ms);
+       ms = SystemClock.uptimeMillis();
+@@ -2582,6 +2584,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+     return quickAckManager;
+   }
+
++  public TdlibMessageHistory history () {
++    return history;
++  }
++
+   public TdlibFilesManager files () {
+     return filesManager;
+   }
+@@ -10276,6 +10282,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+   }
+
+   private void processUpdate (ClientHolder context, TdApi.Update update) {
++    history.onUpdate(update);
+     switch (update.getConstructor()) {
+       // Notifications
+       case TdApi.UpdateHavePendingNotifications.CONSTRUCTOR:
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibMessageHistory.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibMessageHistory.java
+new file mode 100644
+index 00000000..25495518
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibMessageHistory.java
+@@ -0,0 +1,179 @@
++package org.thunderdog.challegram.telegram;
++
++import android.content.Context;
++import android.os.Bundle;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.Log;
++import org.thunderdog.challegram.unsorted.AppContext;
++
++import java.io.File;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.function.Consumer;
++
++import me.vkryl.core.FileUtils;
++
++/** Account-local observation only. TDLib still processes every update normally. */
++public final class TdlibMessageHistory implements CleanupStartupDelegate {
++  private final Tdlib tdlib;
++  private final ExecutorService queue = Executors.newSingleThreadExecutor(r -> new Thread(r, "TGX history"));
++  private volatile int generation;
++  private HistoryStore store;
++  private long owner;
++
++  TdlibMessageHistory (Tdlib tdlib) {
++    this.tdlib = tdlib;
++    tdlib.listeners().addCleanupListener(this);
++  }
++
++  private File root (Context context) {
++    File directory = context.getNoBackupFilesDir();
++    if (directory == null) throw new IllegalStateException("No private storage");
++    return new File(directory, "history-" + tdlib.id());
++  }
++
++  private void close () {
++    if (store != null) {
++      store.close();
++      store = null;
++    }
++  }
++
++  @Override public void onPerformRestart () {
++    generation++;
++    queue.execute(this::close);
++  }
++
++  @Override public void onPerformUserCleanup () {
++    generation++;
++    queue.execute(() -> {
++      close();
++      File dir = root(AppContext.get());
++      if (dir.exists() && !FileUtils.delete(dir, true)) Log.w("Could not remove local history on logout");
++    });
++  }
++
++  private interface Task<T> {
++    T run (HistoryStore store) throws Exception;
++  }
++
++  private <T> void run (Task<T> task, T fallback, Consumer<T> done) {
++    int session = generation;
++    long user = tdlib.myUserId(true);
++    queue.execute(() -> {
++      T result = fallback;
++      try {
++        if (session == generation && user != 0 && tdlib.isAuthorized()) {
++          if (store == null || user != owner) {
++            close();
++            Context context = AppContext.get();
++            File dir = new File(root(context), Long.toString(user));
++            if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("Cannot open history");
++            store = new HistoryStore(context, dir);
++            owner = user;
++          }
++          result = task.run(store);
++          store.prune(false);
++        }
++      } catch (Exception e) {
++        // Never log SQL parameters, message bodies, file names or key material.
++        Log.w("Local history unavailable (%s)", e.getClass().getSimpleName());
++      }
++      if (done != null) done.accept(session == generation ? result : fallback);
++    });
++  }
++
++  private static Task<Void> snapshot (TdApi.Message m) {
++    if (m == null || m instanceof HistoryMessage || m.id == 0 || m.sendingState != null || m.schedulingState != null) return null;
++    long chat = m.chatId, id = m.id, album = m.mediaAlbumId;
++    if (!HistoryMessage.eligible(m)) return db -> { db.deleted(chat, new long[]{id}, false); return null; };
++    HistoryMessage.Body body = HistoryMessage.capture(m.content);
++    if (body == null) return null;
++    int edited = m.editDate;
++    Bundle header = HistoryMessage.header(m);
++    return db -> { db.save(chat, id, album, edited, header, body); return null; };
++  }
++
++  private void seed (TdApi.Message m) {
++    if (m == null) return;
++    TdApi.Chat chat = tdlib.chat(m.chatId);
++    if (chat != null && chat.hasProtectedContent) return;
++    Task<Void> task = snapshot(m);
++    if (task != null) run(task, null, null);
++  }
++
++  void onUpdate (TdApi.Update update) {
++    try {
++      if (update instanceof TdApi.UpdateNewMessage u) {
++        seed(u.message);
++      } else if (update instanceof TdApi.UpdateMessageSendSucceeded u) {
++        seed(u.message);
++      } else if (update instanceof TdApi.UpdateChatLastMessage u) {
++        seed(u.lastMessage);
++      } else if (update instanceof TdApi.UpdateMessageContent u) {
++        long chat = u.chatId, id = u.messageId;
++        HistoryMessage.Body body = HistoryMessage.capture(u.newContent);
++        run(db -> {
++          if (body != null) db.save(chat, id, 0, 0, null, body);
++          else db.deleted(chat, new long[]{id}, false);
++          return null;
++        }, null, null);
++      } else if (update instanceof TdApi.UpdateMessageEphemeralContent u && u.ephemeralContent != null) {
++        run(db -> { db.deleted(u.chatId, new long[]{u.messageId}, false); return null; }, null, null);
++      } else if (update instanceof TdApi.UpdateMessageEdited u) {
++        run(db -> { db.edited(u.chatId, u.messageId, u.editDate); return null; }, null, null);
++      } else if (update instanceof TdApi.UpdateDeleteMessages u && !u.fromCache) {
++        long[] ids = u.messageIds.clone();
++        run(db -> { db.deleted(u.chatId, ids, u.isPermanent); return null; }, null, null);
++      } else if (update instanceof TdApi.UpdateChatHasProtectedContent u && u.hasProtectedContent) {
++        run(db -> { db.forgetChat(u.chatId); return null; }, null, null);
++      } else if (update instanceof TdApi.UpdateFile u && u.file.local.isDownloadingCompleted) {
++        int id = u.file.id;
++        String path = u.file.local.path;
++        run(db -> { db.media.completed(id, path); return null; }, null, null);
++      }
++    } catch (RuntimeException e) {
++      Log.w("Failed to capture local history (%s)", e.getClass().getSimpleName());
++    }
++  }
++
++  public void page (HistoryProjection page, Consumer<TdApi.Message[]> done) {
++    List<Task<Void>> seeds = new ArrayList<>();
++    if (!page.isContinuation()) {
++      for (TdApi.Message message : page.live) {
++        try {
++          Task<Void> task = snapshot(message);
++          if (task != null) seeds.add(task);
++        } catch (RuntimeException ignored) { }
++      }
++    }
++    run(store -> {
++      if (!seeds.isEmpty()) {
++        android.database.sqlite.SQLiteDatabase db = store.getWritableDatabase();
++        db.beginTransaction();
++        try {
++          for (Task<Void> seed : seeds) seed.run(store);
++          db.setTransactionSuccessful();
++        } finally {
++          db.endTransaction();
++        }
++      }
++      return page.merge(store);
++    }, page.live, done);
++  }
++
++  public void restore (long chat, long[] ids, Consumer<List<HistoryMessage>> done) {
++    run(db -> {
++      List<HistoryMessage> result = new ArrayList<>();
++      for (long id : ids) result.addAll(db.deleted(chat, id, id, false, 1, null));
++      return result;
++    }, new ArrayList<>(), done);
++  }
++
++  public void revisions (long chat, long id, Consumer<List<HistoryMessage>> done) {
++    run(db -> db.revisions(chat, id), new ArrayList<>(), done);
++  }
++}
