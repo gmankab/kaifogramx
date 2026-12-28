@@ -1,0 +1,18 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] spoof telemetry: playintegrity
+
+respond like vanilla tgx does on device without gapps
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -9753,8 +9753,8 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+   }
+
+   public void requestPlayIntegrity (long verificationId, String nonce, ApplicationVerificationCallback callback) {
+     TDLib.Tag.playIntegrity("Ignoring Play Integrity request verificationId=%d: feature disabled.", verificationId);
+-    callback.onApplicationVerificationResult("PLAYINTEGRITY_DISABLED");
++    callback.onApplicationVerificationResult("PLAYINTEGRITY_FAILED_EXCEPTION_INTEGRITYSERVICEEXCEPTION_-2:_INTEGRITY_API_ERROR_(-2):_THE_PLAY_STORE_APP_IS_EITHER_NOT_INSTALLED_OR_NOT_THE_OFFICIAL_VERSION.\nASK_THE_USER_TO_INSTALL_AN_OFFICIAL_AND_RECENT_VERSION_OF_PLAY_STORE.\n_(HTTPS://DEVELOPER.ANDROID.COM/GOOGLE/PLAY/INTEGRITY/REFERENCE/COM/GOOGLE/ANDROID/PLAY/CORE/INTEGRITY/MODEL/INTEGRITYERRORCODE.HTML#PLAY_STORE_NOT_FOUND).");
+   }
+
+   public void requestRecaptcha (long verificationId, String action, String recaptchaKeyId, ApplicationVerificationCallback callback) {

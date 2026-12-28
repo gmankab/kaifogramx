@@ -1,0 +1,25 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] spoof telemetry: recaptcha version
+
+tg server expacts recaptcha version here
+
+tgfoss sends "0" by default
+
+since "0" is suspicious, we are reporting fake recaptcha version
+that looks like real one
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/U.java b/app/src/main/java/org/thunderdog/challegram/U.java
+--- a/app/src/main/java/org/thunderdog/challegram/U.java
++++ b/app/src/main/java/org/thunderdog/challegram/U.java
+@@ -2498,2 +2498,3 @@ public class U {
+       "tgcalls: TGX-Android/tgcalls@" + BuildConfig.TGCALLS_COMMIT + "\n" +
++      "Recaptcha: " + BuildConfig.RECAPTCHA_VERSION + "\n" +
+       "WebRTC: TGX-Android/webrtc@" + BuildConfig.WEBRTC_COMMIT + "\n" +
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -6333,3 +6333,4 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+     params.put("tz_offset", timeZoneOffset);
++    params.put("recaptcha", BuildConfig.RECAPTCHA_VERSION);
+
+     Map<String, Object> git = new LinkedHashMap<>();

@@ -1,0 +1,28 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Report the Firebase registration error used without Play Services
+
+Keep remote push unavailable so TGX can use account sync. Let the
+no-push provider initialize so TGX reaches its token error callback.
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt b/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt
+--- a/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt
++++ b/app/src/main/java/org/thunderdog/challegram/push/NoPushDeviceTokenRetriever.kt
+@@ -5,15 +5,15 @@ import tgx.bridge.DeviceTokenRetriever
+ import tgx.bridge.PushManagerBridge
+ import tgx.bridge.TokenRetrieverListener
+
+-class NoPushDeviceTokenRetriever : DeviceTokenRetriever("none") {
++class NoPushDeviceTokenRetriever : DeviceTokenRetriever("firebase") {
+   override fun isAvailable(context: Context): Boolean = false
+
+   override fun performInitialization(context: Context): Boolean {
+     PushManagerBridge.log("Push notifications are disabled (FOSS build without Firebase Cloud Messaging).")
+-    return false
++    return true
+   }
+
+   override fun fetchDeviceToken(context: Context, listener: TokenRetrieverListener) {
+-    listener.onTokenRetrievalError("NO_PUSH_SERVICE", null)
++    listener.onTokenRetrievalError("FCM Registration failed!", null)
+   }
+ }

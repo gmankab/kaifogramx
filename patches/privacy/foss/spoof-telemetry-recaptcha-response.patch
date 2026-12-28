@@ -1,0 +1,18 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] spoof telemetry: recaptcha response
+
+respond like vanilla tgx does on device without gapps
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/Tdlib.java
+@@ -9757,8 +9757,8 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
+   }
+
+   public void requestRecaptcha (long verificationId, String action, String recaptchaKeyId, ApplicationVerificationCallback callback) {
+     TDLib.Tag.recaptcha("Ignoring reCAPTCHA request verificationId=%d action=%s: feature disabled.", verificationId, action);
+-    callback.onApplicationVerificationResult("RECAPTCHA_DISABLED");
++    callback.onApplicationVerificationResult("RECAPTCHA_FAILED_GETCLIENT_EXCEPTION_INTERNAL_ERROR");
+   }
+
+   private TdApi.AgeVerificationParameters ageVerificationParameters;
