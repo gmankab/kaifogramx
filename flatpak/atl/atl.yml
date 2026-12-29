@@ -126,8 +126,8 @@ modules:
         LIBRARY_PATH: /app/lib
     sources:
       - type: archive
-        url: https://github.com/gmankab/art_standalone/archive/0e9b660671c53781114b5519d1ad482d7938d26e.tar.gz
-        sha256: bd09ca2f6abbcfae7531ed5be3d32f1995a1aaae6ba7ab73ce9247c8dcc48e9e
+        url: https://github.com/gmankab/art_standalone/archive/9001ba7945dad4a4ddd6f618bfb4f1000dbea26a.tar.gz
+        sha256: 64c550b2d48352161a07262c8b024f9b1a4c0564d6ad3755c72294cdd8064e3e
 
   # Build-time-only jar dependency for ATL jni_upcall_gen tool
   - name: asm
@@ -183,8 +183,8 @@ modules:
       - -Dgetopt_jar_path=/app/share/java/java-getopt.jar
     sources:
       - type: archive
-        url: https://github.com/gmankab/android_translation_layer/archive/c7d1b8b1cabadbef50d07531dd14a44fc8277105.tar.gz
-        sha256: bc80621b8017bc5e94f4480e1436dc8bf123fdc3d96d97cccedec64b350d2f42
+        url: https://github.com/gmankab/android_translation_layer/archive/8a2d053c3626352535203e7a08546ff042e5e90e.tar.gz
+        sha256: e5779cd60de613caa423b115290558602b534777d9249b6fdd35c4dc7adefbd6
 
   - name: cacerts
     buildsystem: simple
