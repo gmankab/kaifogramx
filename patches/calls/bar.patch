@@ -1,0 +1,131 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Keep group calls accessible from the ongoing call bar
+
+Reuse the existing mute, return and hang-up controls. Release audio
+when the desktop activity finishes.
+
+Based-on:
+https://github.com/AbdulKus/Frogram-X/commit/afe61be47212a3d90fbc8fe4babcff8d770b0705
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/MainActivity.java b/app/src/main/java/org/thunderdog/challegram/MainActivity.java
+index d05a9dd..640bf4b 100644
+--- a/app/src/main/java/org/thunderdog/challegram/MainActivity.java
++++ b/app/src/main/java/org/thunderdog/challegram/MainActivity.java
+@@ -68,6 +68,7 @@ import org.thunderdog.challegram.tool.Intents;
+ import org.thunderdog.challegram.tool.Screen;
+ import org.thunderdog.challegram.tool.Strings;
+ import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.voip.GroupVoiceSession;
+ import org.thunderdog.challegram.tool.Views;
+ import org.thunderdog.challegram.ui.CallController;
+ import org.thunderdog.challegram.ui.CreateChannelController;
+@@ -1807,6 +1808,8 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
+ 
+   @Override
+   public void onDestroy () {
++    GroupVoiceSession group = GroupVoiceSession.current();
++    if (group != null && isFinishing()) group.stop();
+     TdlibManager.instance().global().removeAccountListener(this);
+     TdlibManager.instance().global().removeCountersListener(this);
+     TdlibManager.instance().global().removeResolvableProblemAvailabilityListener(this);
+diff --git a/app/src/main/java/org/thunderdog/challegram/navigation/HeaderFilling.java b/app/src/main/java/org/thunderdog/challegram/navigation/HeaderFilling.java
+index 328921a..9887dba 100644
+--- a/app/src/main/java/org/thunderdog/challegram/navigation/HeaderFilling.java
++++ b/app/src/main/java/org/thunderdog/challegram/navigation/HeaderFilling.java
+@@ -51,6 +51,8 @@ import org.thunderdog.challegram.tool.Drawables;
+ import org.thunderdog.challegram.tool.Paints;
+ import org.thunderdog.challegram.tool.Screen;
+ import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.ui.GroupVoiceController;
++import org.thunderdog.challegram.voip.GroupVoiceSession;
+ import org.thunderdog.challegram.ui.CallController;
+ import org.thunderdog.challegram.ui.PlaybackController;
+ import org.thunderdog.challegram.unsorted.Settings;
+@@ -195,6 +197,7 @@ public class HeaderFilling extends Drawable implements TGLegacyAudioManager.Play
+ 
+   @Override
+   public void performDestroy () {
++    GroupVoiceSession.removeListener(groupCallChanged);
+     TGLegacyManager.instance().removeEmojiListener(this);
+     TdlibManager.instance().dateManager().removeListener(timeFormatListener);
+   }
+@@ -869,12 +872,18 @@ public class HeaderFilling extends Drawable implements TGLegacyAudioManager.Play
+ 
+   private Tdlib callTdlib;
+   private TdApi.Call call;
++  private final Runnable groupCallChanged = () -> {
++    if (call == null) {
++      setShowOngoingSection(SECTION_CALL, GroupVoiceSession.current() != null, true, false);
++    }
++  };
+ 
+   private int getCallId () {
+     return call != null ? call.id : 0;
+   }
+ 
+   private void initCallListeners () {
++    GroupVoiceSession.addListener(groupCallChanged);
+     TdlibManager.instance().calls().addCurrentCallListener(this);
+     setCall(TdlibManager.instance().calls().getCurrentCallTdlib(), TdlibManager.instance().calls().getCurrentCall(), true);
+   }
+@@ -920,6 +929,14 @@ public class HeaderFilling extends Drawable implements TGLegacyAudioManager.Play
+ 
+   private void buildCall () {
+     if (call == null) {
++      GroupVoiceSession group = GroupVoiceSession.current();
++      if (group != null) {
++        setText(Lang.getString(R.string.GroupVoice), "  " + group.status, textLeft * 2);
++        setCallActive(true, true, null);
++        setCallIncoming(false, isOngoingBarVisible());
++        setCallMuted(group.muted, isOngoingBarVisible());
++        setCallFlashing(false);
++      }
+       return;
+     }
+     TdApi.User user = callTdlib.cache().user(call.userId);
+@@ -953,14 +970,14 @@ public class HeaderFilling extends Drawable implements TGLegacyAudioManager.Play
+     }
+     if (call != null || oldCall == null || force) {
+       this.call = call;
+-      setShowOngoingSection(SECTION_CALL, call != null, false, force);
++      setShowOngoingSection(SECTION_CALL, call != null || GroupVoiceSession.current() != null, false, force);
+     } else {
+       UI.post(() -> {
+         if (HeaderFilling.this.callTdlib != null && HeaderFilling.this.callTdlib.id() == oldTdlib.id() &&
+           HeaderFilling.this.call != null && oldCall.id == HeaderFilling.this.call.id) {
+           HeaderFilling.this.call = null;
+           HeaderFilling.this.callTdlib = null;
+-          setShowOngoingSection(SECTION_CALL, false, false, false);
++          groupCallChanged.run();
+         }
+       }, isOngoingBarVisible() ? 2000 : 0);
+     }
+@@ -1130,11 +1147,15 @@ public class HeaderFilling extends Drawable implements TGLegacyAudioManager.Play
+       }
+       setCallMuted(!settings.isMicMuted(), true);
+       settings.setMicMuted(isCallMuted);
++    } else {
++      GroupVoiceSession group = GroupVoiceSession.current();
++      if (group != null) group.setMuted(!group.muted);
+     }
+   }
+ 
+   private void openCall () {
+-    TdlibManager.instance().calls().openCurrentCall();
++    if (call != null) TdlibManager.instance().calls().openCurrentCall();
++    else if (navigationController != null) GroupVoiceController.openCurrent(navigationController.getCurrentStackItem());
+   }
+ 
+   private void drawOngoingCall (Canvas c, int playerTop, float rectWidth, int playerBottom) {
+@@ -1480,6 +1501,9 @@ public class HeaderFilling extends Drawable implements TGLegacyAudioManager.Play
+           } else {
+             TdlibManager.instance().calls().hangUp(callTdlib, call.id);
+           }
++        } else if (call == null) {
++          GroupVoiceSession group = GroupVoiceSession.current();
++          if (group != null) group.stop();
+         }
+       }
+     } else if (BitwiseUtils.hasFlag(ongoingSections, SECTION_AUDIO)) {

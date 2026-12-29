@@ -1,0 +1,112 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Start or join a group voice chat from the chat menu
+
+Offer creation only to group owners and administrators who can manage
+video chats. Confirm invitation links before joining.
+
+Based-on:
+https://github.com/AbdulKus/Frogram-X/commit/afe61be47212a3d90fbc8fe4babcff8d770b0705
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
+index 3e3c154..f76b487 100644
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibUi.java
+@@ -92,6 +92,7 @@ import org.thunderdog.challegram.tool.Intents;
+ import org.thunderdog.challegram.tool.Screen;
+ import org.thunderdog.challegram.tool.Strings;
+ import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.ui.GroupVoiceController;
+ import org.thunderdog.challegram.ui.ChatFolderInviteLinkController;
+ import org.thunderdog.challegram.ui.ChatJoinRequestsController;
+ import org.thunderdog.challegram.ui.ChatLinkMembersController;
+@@ -8106,11 +8107,14 @@ public class TdlibUi extends Handler {
+   // Video Chats & Live Streams
+ 
+   public void openVoiceChatInvitation (ViewController<?> context, TdApi.InternalLinkTypeVideoChat invitation) {
+-    // TODO some confirmation screen & join voice chat if agreed
++    TdApi.Chat chat = tdlib.chat(context.getChatId());
++    if (chat != null && chat.videoChat != null && !invitation.isLiveStream) {
++      GroupVoiceController.askToJoin(context, chat.videoChat.groupCallId, invitation.inviteHash);
++    }
+   }
+ 
+   public void openVoiceChat (ViewController<?> context, int groupCallId, @Nullable UrlOpenParameters openParameters) {
+-    // TODO open voice chat layer
++    GroupVoiceController.askToJoin(context, groupCallId, "");
+   }
+ 
+   // Suggestions by emoji
+diff --git a/app/src/main/java/org/thunderdog/challegram/ui/MessagesController.java b/app/src/main/java/org/thunderdog/challegram/ui/MessagesController.java
+index 0db7663..24ff0e6 100644
+--- a/app/src/main/java/org/thunderdog/challegram/ui/MessagesController.java
++++ b/app/src/main/java/org/thunderdog/challegram/ui/MessagesController.java
+@@ -209,6 +209,7 @@ import org.thunderdog.challegram.tool.Paints;
+ import org.thunderdog.challegram.tool.Screen;
+ import org.thunderdog.challegram.tool.Strings;
+ import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.voip.GroupVoiceSession;
+ import org.thunderdog.challegram.tool.Views;
+ import org.thunderdog.challegram.ui.camera.CameraAccessImageView;
+ import org.thunderdog.challegram.unsorted.Passcode;
+@@ -2324,6 +2325,8 @@ public class MessagesController extends ViewController<MessagesController.Argume
+       openLinkedChat(false);
+     } else if (id == R.id.btn_openDirectMessages) {
+       openLinkedChat(true);
++    } else if (id == R.id.btn_groupVoice) {
++      openGroupVoiceChat();
+     } else if (id == R.id.btn_manageGroup) {
+       manageGroup();
+     } else if (id == R.id.btn_deleteThread) {
+@@ -4553,6 +4556,33 @@ public class MessagesController extends ViewController<MessagesController.Argume
+ 
+   // Show more
+ 
++  private boolean canStartGroupVoiceChat (TdApi.ChatMemberStatus status) {
++    return status instanceof TdApi.ChatMemberStatusCreator ||
++      status instanceof TdApi.ChatMemberStatusAdministrator admin && admin.rights.canManageVideoChats;
++  }
++
++  private void openGroupVoiceChat () {
++    if (chat == null) return;
++    if (chat.videoChat != null && chat.videoChat.groupCallId != 0) {
++      GroupVoiceController.askToJoin(this, chat.videoChat.groupCallId, "");
++      return;
++    }
++    if (!canStartGroupVoiceChat(tdlib.chatStatus(chat.id))) return;
++    if (GroupVoiceSession.current() != null || tdlib.context().calls().promptActiveCall()) {
++      UI.showToast(R.string.SomeCallInProgressDesc, Toast.LENGTH_SHORT);
++      return;
++    }
++    long chatId = chat.id;
++    showConfirm(Lang.getString(R.string.GroupVoiceStartHint), Lang.getString(R.string.GroupVoiceStart), () -> {
++      if (isDestroyed() || getChatId() != chatId) return;
++      tdlib.client().send(new TdApi.CreateVideoChat(chatId, "", 0, false), result -> UI.post(() -> {
++        if (isDestroyed() || getChatId() != chatId) return;
++        if (result instanceof TdApi.GroupCallId call) GroupVoiceController.join(this, call.id, "");
++        else UI.showError(result);
++      }));
++    });
++  }
++
+   public void showMore () {
+     if (chat == null) {
+       return;
+@@ -4562,6 +4592,16 @@ public class MessagesController extends ViewController<MessagesController.Argume
+     StringList strings = new StringList(4);
+ 
+     TdApi.ChatMemberStatus status = tdlib.chatStatus(chat.id);
++    if (chat.type instanceof TdApi.ChatTypeBasicGroup ||
++        chat.type instanceof TdApi.ChatTypeSupergroup group && !group.isChannel) {
++      int callId = chat.videoChat != null ? chat.videoChat.groupCallId : 0;
++      if (callId != 0 || canStartGroupVoiceChat(status)) {
++        GroupVoiceSession active = GroupVoiceSession.current();
++        ids.append(R.id.btn_groupVoice);
++        strings.append(callId == 0 ? R.string.GroupVoiceStart :
++          active != null && active.tdlib == tdlib && active.callId == callId ? R.string.GroupVoice : R.string.GroupVoiceJoin);
++      }
++    }
+ 
+     if (messageThread != null) {
+       if (!manager.isTotallyEmpty() && !messagesHidden) {

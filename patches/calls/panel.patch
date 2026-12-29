@@ -1,0 +1,171 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Show participants and voice controls
+
+Use the standard Telegram X settings list. Distinguish leaving from
+ending the chat for all participants and confirm the latter.
+
+Based-on:
+https://github.com/AbdulKus/Frogram-X/commit/afe61be47212a3d90fbc8fe4babcff8d770b0705
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/ui/GroupVoiceController.java b/app/src/main/java/org/thunderdog/challegram/ui/GroupVoiceController.java
+new file mode 100644
+index 0000000..3ed74ca
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/ui/GroupVoiceController.java
+@@ -0,0 +1,125 @@
++// Group voice chats, based on Frogram X's group voice flow. GPL-3.0-or-later.
++package org.thunderdog.challegram.ui;
++
++import android.content.Context;
++import android.view.View;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.navigation.ViewController;
++import org.thunderdog.challegram.v.CustomRecyclerView;
++import org.thunderdog.challegram.voip.GroupVoiceSession;
++
++import java.util.ArrayList;
++
++public final class GroupVoiceController extends RecyclerViewController<Void> implements View.OnClickListener {
++  private final GroupVoiceSession session;
++  private final Runnable listener = this::refresh;
++  private SettingsAdapter adapter;
++
++  private GroupVoiceController (Context context, GroupVoiceSession session) {
++    super(context, session.tdlib);
++    this.session = session;
++  }
++
++  public static void openCurrent (ViewController<?> owner) {
++    GroupVoiceSession current = GroupVoiceSession.current();
++    if (owner != null && !owner.isDestroyed() && current != null &&
++        !(owner instanceof GroupVoiceController controller && controller.session == current)) {
++      owner.navigateTo(new GroupVoiceController(owner.context(), current));
++    }
++  }
++
++  public static void askToJoin (ViewController<?> owner, int callId, String inviteHash) {
++    if (callId == 0 || owner == null || owner.isDestroyed()) return;
++    GroupVoiceSession current = GroupVoiceSession.current();
++    if (current != null && current.tdlib == owner.tdlib() && current.callId == callId) {
++      openCurrent(owner);
++      return;
++    }
++    owner.showOptions(Lang.getString(R.string.GroupVoiceJoinHint),
++      new int[] {R.id.btn_groupVoice, R.id.btn_cancel},
++      new String[] {Lang.getString(R.string.GroupVoiceJoin), Lang.getString(R.string.Cancel)}, (view, id) -> {
++        if (id == R.id.btn_groupVoice) join(owner, callId, inviteHash);
++        return true;
++      });
++  }
++
++  public static void join (ViewController<?> owner, int callId, String inviteHash) {
++    if (!owner.isDestroyed() && GroupVoiceSession.start(owner.tdlib(), callId, inviteHash) != null) {
++      openCurrent(owner);
++    }
++  }
++
++  @Override public int getId () { return R.id.controller_groupVoice; }
++
++  @Override public CharSequence getName () {
++    return Lang.getString(R.string.GroupVoice);
++  }
++
++  @Override protected void onCreateView (Context context, CustomRecyclerView recyclerView) {
++    adapter = new SettingsAdapter(this);
++    recyclerView.setAdapter(adapter);
++    refresh();
++  }
++
++  @Override public void onFocus () {
++    super.onFocus();
++    session.changed = listener;
++    refresh();
++  }
++
++  @Override public void onBlur () {
++    super.onBlur();
++    if (session.changed == listener) session.changed = null;
++  }
++
++  private void refresh () {
++    if (isDestroyed() || adapter == null) return;
++    if (session.ended) {
++      if (isFocused()) navigateBack();
++      return;
++    }
++    ArrayList<ListItem> items = new ArrayList<>();
++    String status = session.status + " · " + Lang.getString(session.muted ? R.string.GroupVoiceMuted : R.string.GroupVoiceLive);
++    items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, status));
++    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++    if (session.canToggleMute()) {
++      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_groupVoiceMute, R.drawable.baseline_mic_24,
++        session.muted ? R.string.GroupVoiceUnmute : R.string.GroupVoiceMute));
++    }
++    items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_groupVoiceLeave, R.drawable.baseline_call_end_24, R.string.GroupVoiceLeave));
++    if (session.canManage) {
++      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_groupVoiceEnd, R.drawable.baseline_group_24, R.string.GroupVoiceEnd));
++    }
++    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++    items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.GroupVoiceMinimize));
++    if (!session.participants.isEmpty()) {
++      items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, Lang.getString(R.string.GroupVoiceParticipants) + " · " + session.participantCount));
++      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++      for (TdApi.GroupCallParticipant participant : session.participants.values()) {
++        boolean muted = participant.isCurrentUser ? session.muted : participant.isMutedForAllUsers || participant.isMutedForCurrentUser;
++        int icon = muted ? R.drawable.baseline_volume_off_24_white :
++          session.isSpeaking(participant) ? R.drawable.baseline_volume_up_24 : R.drawable.baseline_person_24;
++        String name = tdlib.senderName(participant.participantId);
++        if (participant.isCurrentUser) name += " · " + Lang.getString(R.string.GroupVoiceSelf);
++        items.add(new ListItem(ListItem.TYPE_SETTING, 0, icon, name));
++      }
++      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++    }
++    adapter.setItems(items, false);
++  }
++
++  @Override public void onClick (View view) {
++    int id = view.getId();
++    if (id == R.id.btn_groupVoiceMute) {
++      session.setMuted(!session.muted);
++    } else if (id == R.id.btn_groupVoiceLeave) {
++      session.stop();
++    } else if (id == R.id.btn_groupVoiceEnd && session.canManage) {
++      showConfirm(Lang.getString(R.string.GroupVoiceEndHint), Lang.getString(R.string.GroupVoiceEnd),
++        R.drawable.baseline_call_end_24, OptionColor.RED, session::endForEveryone);
++    }
++  }
++}
+diff --git a/app/src/main/res/values/group_voice.xml b/app/src/main/res/values/group_voice.xml
+new file mode 100644
+index 0000000..4786e36
+--- /dev/null
++++ b/app/src/main/res/values/group_voice.xml
+@@ -0,0 +1,23 @@
++<resources>
++  <item type="id" name="controller_groupVoice" />
++  <item type="id" name="btn_groupVoice" />
++  <item type="id" name="btn_groupVoiceMute" />
++  <item type="id" name="btn_groupVoiceLeave" />
++  <item type="id" name="btn_groupVoiceEnd" />
++
++  <string name="GroupVoice">Group call</string>
++  <string name="GroupVoiceStart">Start group call</string>
++  <string name="GroupVoiceStartHint">Start a voice chat for everyone in this group? You will join with your microphone off.</string>
++  <string name="GroupVoiceJoin">Join group call</string>
++  <string name="GroupVoiceJoinHint">Join the voice chat with your microphone off?</string>
++  <string name="GroupVoiceMinimize">Go back to keep talking. Tap the call bar to return here.</string>
++  <string name="GroupVoiceMute">Mute microphone</string>
++  <string name="GroupVoiceUnmute">Unmute microphone</string>
++  <string name="GroupVoiceMuted">Mic off</string>
++  <string name="GroupVoiceLive">Mic on</string>
++  <string name="GroupVoiceLeave">Leave call</string>
++  <string name="GroupVoiceEnd">End for everyone</string>
++  <string name="GroupVoiceEndHint">End this call and disconnect everyone?</string>
++  <string name="GroupVoiceParticipants">Participants</string>
++  <string name="GroupVoiceSelf">You</string>
++</resources>

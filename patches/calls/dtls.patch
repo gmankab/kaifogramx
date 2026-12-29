@@ -1,0 +1,31 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Use the runtime OpenSSL for WebRTC group calls
+
+Build WebRTC with the same OpenSSL headers and shared libraries. The
+pinned LibreSSL lacks the DTLS extended master secret extension needed
+for group media. Leave TDLib and its HTTPS dependencies unchanged.
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/jni/tgvoip/BuildWebRTC.cmake b/app/jni/tgvoip/BuildWebRTC.cmake
+index c7c0937..afc3aac 100644
+--- a/app/jni/tgvoip/BuildWebRTC.cmake
++++ b/app/jni/tgvoip/BuildWebRTC.cmake
+@@ -1260,9 +1260,15 @@ else()
+   message(FATAL_ERROR "Unknown abi: ${ANDROID_ABI}")
+ endif()
+ 
++# Group calls require DTLS extended master secret (RFC 7627). Use the
++# runtime OpenSSL for WebRTC only. Keep TDLib on its own LibreSSL build.
++get_filename_component(multiarch "${SYSTEM_LIBDIR}" NAME)
++file(COPY /usr/include/openssl "/usr/include/${multiarch}/openssl"
++  DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/rtc-system")
++target_include_directories(webrtc BEFORE PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/rtc-system")
+ target_link_libraries(webrtc PUBLIC
+-  ssl
+-  crypto
++  "${SYSTEM_LIBDIR}/libssl.so"
++  "${SYSTEM_LIBDIR}/libcrypto.so"
+   srtp
+   openh264
+   absl

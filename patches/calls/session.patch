@@ -1,0 +1,321 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Join TDLib video chats as an audio participant
+
+Join muted. Keep the call alive outside the panel, handle server mutes,
+reconnect once on a transport timeout, and discard late callbacks.
+
+Based-on:
+https://github.com/AbdulKus/Frogram-X/commit/afe61be47212a3d90fbc8fe4babcff8d770b0705
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/voip/GroupVoiceSession.java b/app/src/main/java/org/thunderdog/challegram/voip/GroupVoiceSession.java
+new file mode 100644
+index 0000000..c442e17
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/voip/GroupVoiceSession.java
+@@ -0,0 +1,304 @@
++// Adapted from Frogram X's GroupVoiceSession, GPL-3.0-or-later.
++package org.thunderdog.challegram.voip;
++
++import android.util.SparseBooleanArray;
++import android.widget.Toast;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.telegram.AuthorizationListener;
++import org.thunderdog.challegram.telegram.CallManager;
++import org.thunderdog.challegram.telegram.GroupCallListener;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.tool.UI;
++
++import java.util.LinkedHashMap;
++
++import me.vkryl.core.reference.ReferenceList;
++
++/** Main-thread owner. Closing the participants panel leaves the call in the header. */
++public final class GroupVoiceSession implements GroupCallListener, GroupVoiceEngine.Listener,
++    CallManager.CurrentCallListener, AuthorizationListener {
++  private static GroupVoiceSession current;
++  private static final ReferenceList<Runnable> listeners = new ReferenceList<>();
++
++  public static GroupVoiceSession current () { return current; }
++  public static void addListener (Runnable listener) { listeners.add(listener); }
++  public static void removeListener (Runnable listener) { listeners.remove(listener); }
++
++  public final Tdlib tdlib;
++  public final int callId;
++  public final LinkedHashMap<String, TdApi.GroupCallParticipant> participants = new LinkedHashMap<>();
++  private final String inviteHash;
++  private final SparseBooleanArray speaking = new SparseBooleanArray();
++  private GroupVoiceEngine engine;
++  private TdApi.MessageSender self;
++  private boolean waitingForPayload, joining, joined, retriedRtc;
++  private boolean canUnmute, changingMute;
++  private int connectionGeneration, muteGeneration;
++
++  public boolean muted = true;
++  public boolean connected, ended, canManage;
++  public int participantCount;
++  public String status = Lang.getString(R.string.VoipConnecting);
++  public Runnable changed;
++
++  private GroupVoiceSession (Tdlib tdlib, int callId, String inviteHash) {
++    this.tdlib = tdlib;
++    this.callId = callId;
++    this.inviteHash = inviteHash;
++  }
++
++  public static GroupVoiceSession start (Tdlib tdlib, int callId, String inviteHash) {
++    if (current != null) {
++      if (current.tdlib == tdlib && current.callId == callId) return current;
++      UI.showToast(R.string.SomeCallInProgressDesc, Toast.LENGTH_SHORT);
++      return null;
++    }
++    if (tdlib.context().calls().promptActiveCall()) return null;
++    current = new GroupVoiceSession(tdlib, callId, inviteHash);
++    current.connect();
++    return current;
++  }
++
++  private void connect () {
++    tdlib.incrementCallReferenceCount();
++    tdlib.listeners().subscribeForGlobalUpdates(this);
++    tdlib.listeners().addAuthorizationChangeListener(this);
++    tdlib.context().calls().addCurrentCallListener(this);
++    notifyChanged();
++    connectionTimeout();
++    tdlib.client().send(new TdApi.GetGroupCall(callId), result -> UI.post(() -> {
++      if (ended) return;
++      if (!(result instanceof TdApi.GroupCall call) || !call.isActive ||
++          !call.isVideoChat || call.isRtmpStream || call.isLiveStory) {
++        fail(result);
++        return;
++      }
++      canManage = call.canBeManaged;
++      participantCount = call.participantCount;
++      try {
++        engine = new GroupVoiceEngine(this);
++        requestJoinPayload();
++      } catch (RuntimeException | LinkageError error) {
++        fail(null);
++      }
++    }));
++  }
++
++  private void requestJoinPayload () {
++    waitingForPayload = true;
++    connected = false;
++    status = Lang.getString(R.string.VoipConnecting);
++    speaking.clear();
++    muteLocally();
++    engine.joinPayload();
++    connectionTimeout();
++    notifyChanged();
++  }
++
++  @Override public void onPayload (int source, String payload) {
++    if (ended || !waitingForPayload) return;
++    waitingForPayload = false;
++    joining = true;
++    TdApi.GroupCallJoinParameters parameters = new TdApi.GroupCallJoinParameters(source, payload, true, false);
++    tdlib.client().send(new TdApi.JoinVideoChat(callId, null, parameters, inviteHash), result -> UI.post(() -> {
++      joining = false;
++      if (ended) {
++        // A late successful join must not disconnect a newer attempt on the same account.
++        if (result instanceof TdApi.Text && (current == null || current.callId != callId || current.tdlib != tdlib)) {
++          tdlib.client().send(new TdApi.LeaveGroupCall(callId), ignored -> { });
++        }
++        return;
++      }
++      if (!(result instanceof TdApi.Text payloadResult)) {
++        fail(result);
++        return;
++      }
++      joined = true;
++      engine.response(payloadResult.text);
++      connectionTimeout();
++      tdlib.client().send(new TdApi.LoadGroupCallParticipants(callId, 100), ignored -> { });
++      notifyChanged();
++    }));
++  }
++
++  @Override public void onState (boolean value) {
++    if (ended || value == connected) return;
++    connected = value;
++    status = Lang.getString(value ? R.string.Connected : R.string.VoipConnecting);
++    if (value) {
++      int generation = ++connectionGeneration;
++      // A connection that immediately closes shouldn't allow an endless retry loop.
++      if (retriedRtc) UI.post(() -> {
++        if (!ended && connected && generation == connectionGeneration) retriedRtc = false;
++      }, 5000);
++    } else {
++      speaking.clear();
++      connectionTimeout();
++    }
++    notifyChanged();
++  }
++
++  private void connectionTimeout () {
++    int generation = ++connectionGeneration;
++    UI.post(() -> {
++      if (ended || connected || generation != connectionGeneration) return;
++      if (joined && !joining && !waitingForPayload && !retriedRtc) {
++        retriedRtc = true;
++        requestJoinPayload();
++      } else {
++        fail(null);
++      }
++    }, joined ? 18000 : 45000);
++  }
++
++  public boolean canToggleMute () {
++    return !ended && !changingMute && (muted ? connected && joined && self != null && canUnmute : true);
++  }
++
++  private void muteLocally () {
++    muteGeneration++;
++    changingMute = false;
++    muted = true;
++    if (engine != null) engine.mute(true);
++  }
++
++  public void setMuted (boolean value) {
++    if (!canToggleMute() || value == muted) return;
++    if (value) muteLocally();
++    changingMute = true;
++    int generation = ++muteGeneration;
++    notifyChanged();
++    tdlib.client().send(new TdApi.ToggleGroupCallParticipantIsMuted(callId, self, value), result -> UI.post(() -> {
++      if (ended || generation != muteGeneration) return;
++      changingMute = false;
++      if (result instanceof TdApi.Error) {
++        UI.showError(result);
++      } else if (!value) {
++        // Never open the microphone before Telegram allows this account to speak.
++        if (canToggleMute() && engine.mute(false)) {
++          muted = false;
++        } else {
++          tdlib.client().send(new TdApi.ToggleGroupCallParticipantIsMuted(callId, self, true), ignored -> { });
++          UI.showToast(R.string.MicrophoneMissing, Toast.LENGTH_LONG);
++        }
++      }
++      notifyChanged();
++    }));
++  }
++
++  @Override public void onSpeakers (int[] sources) {
++    if (ended || !connected) return;
++    SparseBooleanArray previous = speaking.clone();
++    speaking.clear();
++    for (int source : sources) {
++      speaking.put(source, true);
++      if (!previous.get(source)) reportSpeaking(source, true);
++    }
++    for (int i = 0; i < previous.size(); i++) {
++      int source = previous.keyAt(i);
++      if (!speaking.get(source)) reportSpeaking(source, false);
++    }
++    if (changed != null) changed.run();
++  }
++
++  private void reportSpeaking (int source, boolean active) {
++    tdlib.client().send(new TdApi.SetGroupCallParticipantIsSpeaking(callId, source, active), ignored -> { });
++  }
++
++  public boolean isSpeaking (TdApi.GroupCallParticipant participant) {
++    return connected && speaking.get(participant.isCurrentUser ? 0 : participant.audioSourceId);
++  }
++
++  @Override public void onGroupCallUpdated (TdApi.GroupCall call) {
++    if (call.id != callId) return;
++    UI.post(() -> {
++      if (ended) return;
++      canManage = call.canBeManaged;
++      participantCount = call.participantCount;
++      if (!call.isActive || (joined && !joining && !waitingForPayload && !call.isJoined && !call.needRejoin)) {
++        stop();
++      } else if (call.needRejoin && engine != null && !joining && !waitingForPayload) {
++        requestJoinPayload();
++      } else {
++        notifyChanged();
++      }
++    });
++  }
++
++  @Override public void onGroupCallParticipantUpdated (int id, TdApi.GroupCallParticipant participant) {
++    if (id != callId) return;
++    UI.post(() -> {
++      if (ended) return;
++      String key = participant.participantId instanceof TdApi.MessageSenderUser user ?
++        "u" + user.userId : "c" + ((TdApi.MessageSenderChat) participant.participantId).chatId;
++      if (participant.order.isEmpty()) {
++        participants.remove(key);
++      } else {
++        participants.put(key, participant);
++        if (engine != null && !participant.isCurrentUser && participant.audioSourceId != 0) {
++          engine.setVolume(participant.audioSourceId, participant.isMutedForCurrentUser ? 0 :
++            Math.max(0, Math.min(2, participant.volumeLevel / 10000.0)));
++        }
++      }
++      if (participant.isCurrentUser) {
++        self = participant.order.isEmpty() ? null : participant.participantId;
++        canUnmute = self != null && (!participant.isMutedForAllUsers || participant.canUnmuteSelf);
++        if (!canUnmute || (!muted && participant.isMutedForAllUsers)) {
++          muteLocally();
++          notifyChanged();
++          return;
++        }
++      }
++      if (changed != null) changed.run();
++    });
++  }
++
++  public void endForEveryone () {
++    if (ended || !canManage) return;
++    muteLocally();
++    notifyChanged();
++    tdlib.client().send(new TdApi.EndGroupCall(callId), result -> UI.post(() -> {
++      if (ended) return;
++      if (result instanceof TdApi.Ok) stop();
++      else UI.showError(result);
++    }));
++  }
++
++  public void stop () {
++    if (ended) return;
++    ended = true;
++    connected = false;
++    status = Lang.getString(R.string.VoipEnded);
++    if (engine != null) engine.stop();
++    if (joined) tdlib.client().send(new TdApi.LeaveGroupCall(callId), ignored -> { });
++    tdlib.listeners().unsubscribeFromGlobalUpdates(this);
++    tdlib.listeners().removeAuthorizationChangeListener(this);
++    tdlib.context().calls().removeCurrentCallListener(this);
++    tdlib.decrementCallReferenceCount();
++    if (current == this) current = null;
++    notifyChanged();
++    changed = null;
++  }
++
++  private void fail (TdApi.Object result) {
++    stop();
++    if (result instanceof TdApi.Error) UI.showError(result);
++    else UI.showToast(R.string.VoipFailed, Toast.LENGTH_LONG);
++  }
++
++  private void notifyChanged () {
++    if (changed != null) changed.run();
++    for (Runnable listener : listeners) listener.run();
++  }
++
++  @Override public void onCurrentCallChanged (Tdlib account, TdApi.Call call) {
++    if (call != null) UI.post(this::stop);
++  }
++
++  @Override public void onAuthorizationStateChanged (TdApi.AuthorizationState state) {
++    if (!(state instanceof TdApi.AuthorizationStateReady)) UI.post(this::stop);
++  }
++}
