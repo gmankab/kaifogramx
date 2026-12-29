@@ -1,0 +1,250 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] feature: trackpad gestures
+
+Reply to a message or navigate back with two fingers
+
+Use the reply action of the message under the pointer, even when the
+default touch shortcut is a reaction. Keep touch paging available in
+Saved Messages. Preview the action during the swipe and commit on
+release only if the original row is still bound. Dispatch the other
+direction through the same Back handler as Escape.
+
+Assisted-by: gpt-6.3 astra persistent
+
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java b/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
+@@ -9332,6 +9332,11 @@
+   private final ArrayList<SwipeQuickAction> rightActions = new ArrayList<>();
+   private int leftQuickDefaultPosition = 0;
+   private int rightQuickDefaultPosition = 0;
++  private @Nullable SwipeQuickAction replyButton;
++
++  public @Nullable SwipeQuickAction getQuickReplyAction () {
++    return replyButton;
++  }
+
+   public static class SwipeQuickAction {
+     public String text;
+@@ -9363,7 +9368,7 @@
+       return;
+     }
+
+-    final boolean canReply = Settings.instance().needChatQuickReply() && messagesController().canWriteMessagesOrWaitingForReply() && !messagesController().needTabs() && canReplyTo();
++    final boolean canReply = Settings.instance().needChatQuickReply() && messagesController().canWriteMessagesOrWaitingForReply() && canReplyTo();
+     final boolean canShare = Settings.instance().needChatQuickShare() && !messagesController().isSecretChat() && canBeForwarded();
+     final boolean canFeatured = MoexConfig.quickFeatured && !messagesController().isSecretChat() && canBeForwarded();
+     final boolean canEdit = MoexConfig.quickEdit && canEditText();
+@@ -9372,7 +9377,7 @@
+     rightActions.clear();
+     rightQuickDefaultPosition = 0;
+
+-    SwipeQuickAction replyButton = null;
++    replyButton = null;
+     if (canReply) {
+       replyButton = new SwipeQuickAction(replyText, iQuickReply, () -> {
+         TdApi.Message message = getNewestMessage();
+@@ -9382,7 +9387,10 @@
+           });
+         });
+       }, true, false);
+-      rightActions.add(replyButton);
++      // Touch swipes still switch pages in Saved Messages.
++      if (!messagesController().needTabs()) {
++        rightActions.add(replyButton);
++      }
+     }
+
+     if (Settings.instance().needUseQuickTranslation()) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/v/MessagesRecyclerView.java b/app/src/main/java/org/thunderdog/challegram/v/MessagesRecyclerView.java
+--- a/app/src/main/java/org/thunderdog/challegram/v/MessagesRecyclerView.java
++++ b/app/src/main/java/org/thunderdog/challegram/v/MessagesRecyclerView.java
+@@ -16,13 +16,16 @@
+
+ import android.content.Context;
+ import android.graphics.Canvas;
++import android.graphics.drawable.Drawable;
+ import android.util.AttributeSet;
++import android.view.InputDevice;
+ import android.view.MotionEvent;
+ import android.view.View;
+
+ import androidx.recyclerview.widget.LinearLayoutManager;
+ import androidx.recyclerview.widget.RecyclerView;
+
++import org.thunderdog.challegram.R;
+ import org.thunderdog.challegram.component.attach.CustomItemAnimator;
+ import org.thunderdog.challegram.component.chat.CustomTouchHelper;
+ import org.thunderdog.challegram.component.chat.MessageView;
+@@ -34,6 +37,9 @@
+ import org.thunderdog.challegram.config.Config;
+ import org.thunderdog.challegram.data.TGMessage;
+ import org.thunderdog.challegram.navigation.HeaderView;
++import org.thunderdog.challegram.theme.Theme;
++import org.thunderdog.challegram.tool.Drawables;
++import org.thunderdog.challegram.tool.Paints;
+ import org.thunderdog.challegram.tool.Screen;
+ import org.thunderdog.challegram.tool.UI;
+ import org.thunderdog.challegram.ui.ListItem;
+@@ -107,6 +113,7 @@
+     callback.setTouchHelper(touchHelper);
+     touchHelper.attachToRecyclerView(this);
+     addItemDecoration(itemDecoration = new MessagesItemDecoration());
++    addItemDecoration(trackpad);
+   }
+
+   public MessagesTouchHelperCallback getMessagesTouchHelper () {
+@@ -119,6 +126,152 @@
+
+   public void setController (MessagesController controller) {
+     callback.setController(controller);
++  }
++
++  private final TrackpadSwipe trackpad = new TrackpadSwipe();
++
++  @Override
++  public boolean dispatchGenericMotionEvent (MotionEvent event) {
++    if (event.getSource() == InputDevice.SOURCE_TOUCHPAD) {
++      return trackpad.handle(event);
++    }
++    return super.dispatchGenericMotionEvent(event);
++  }
++
++  @Override
++  public void onChildDetachedFromWindow (View child) {
++    if (trackpad.row == child) {
++      trackpad.reset();
++    }
++    super.onChildDetachedFromWindow(child);
++  }
++
++  @Override
++  protected void onDetachedFromWindow () {
++    trackpad.reset();
++    super.onDetachedFromWindow();
++  }
++
++  // A trackpad swipe has one action, independent of the order of the touch
++  // shortcuts. Never fall back to a reaction or Share on a non-replyable row.
++  private final class TrackpadSwipe extends ItemDecoration implements FactorAnimator.Target {
++    private final FactorAnimator release = new FactorAnimator(0, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 150L);
++    private View row;
++    private TGMessage message;
++    private Drawable icon;
++    private float progress, originalX, y;
++    private boolean back, tracking;
++
++    private boolean isOriginalRow () {
++      MessageView view = row != null ? MessagesHolder.findMessageView(row) : null;
++      return view != null && row.getParent() == MessagesRecyclerView.this && view.getMessage() == message;
++    }
++
++    boolean handle (MotionEvent event) {
++      int action = event.getActionMasked();
++      MessagesController chat = manager != null ? manager.controller() : null;
++      if (action == MotionEvent.ACTION_CANCEL || chat == null || !chat.isFocused() || chat.inPreviewMode() ||
++          chat.navigationController() == null || chat.navigationController().isAnimating()) {
++        reset();
++        return false;
++      }
++      // ATL keeps the pointer on the starting row and reports accumulated
++      // horizontal scroll distance. Positive scroll moves the content left.
++      float dx = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
++      if (action == MotionEvent.ACTION_DOWN) {
++        reset();
++        back = dx < 0;
++        if (back) {
++          if (chat.navigationController().getPreviousStackItem() == null) return false;
++        } else {
++          View child = findChildViewUnder(event.getX(), event.getY());
++          MessageView view = child != null ? MessagesHolder.findMessageView(child) : null;
++          TGMessage target = view != null ? view.getMessage() : null;
++          if (dx == 0 || target == null || !target.canSwipe() || target.isSending() || target.getChatId() == 0 ||
++              chat.inSelectMode() || target.getQuickReplyAction() == null) {
++            return false;
++          }
++          row = child;
++          message = target;
++          originalX = child.getTranslationX();
++        }
++        stopScroll();
++        y = event.getY();
++        icon = Drawables.get(back ? R.drawable.baseline_arrow_back_24 : R.drawable.baseline_reply_24);
++        tracking = true;
++      }
++      if (!tracking) return false;
++      if (!back && (!isOriginalRow() || chat.inSelectMode() || message.getQuickReplyAction() == null)) {
++        reset();
++        return false;
++      }
++
++      float fraction = (back ? -dx : dx) / Screen.dp(back ? 72f : 100f);
++      show(Math.max(0f, Math.min(1.15f, fraction)));
++      if (action == MotionEvent.ACTION_UP) {
++        tracking = false;
++        TGMessage.SwipeQuickAction reply = back ? null : message.getQuickReplyAction();
++        if (progress > 0f) {
++          release.forceFactor(progress);
++          release.animateTo(0f);
++        } else {
++          reset();
++        }
++        if (fraction >= 1f) {
++          if (back) {
++            chat.context().performBackPress(false);
++          } else if (reply != null) {
++            reply.onSwipe();
++          }
++        }
++      }
++      return true;
++    }
++
++    private void show (float factor) {
++      progress = factor;
++      if (row != null && (factor == 0f || isOriginalRow())) {
++        row.setTranslationX(originalX - Screen.dp(48f) * progress);
++      }
++      invalidate();
++    }
++
++    void reset () {
++      release.cancel();
++      tracking = false;
++      show(0);
++      row = null;
++      message = null;
++      icon = null;
++    }
++
++    @Override
++    public void onFactorChanged (int id, float factor, float fraction, FactorAnimator callee) {
++      show(factor);
++    }
++
++    @Override
++    public void onFactorChangeFinished (int id, float finalFactor, FactorAnimator callee) {
++      if (finalFactor == 0f) {
++        reset();
++      }
++    }
++
++    @Override
++    public void onDrawOver (Canvas c, RecyclerView parent, State state) {
++      if (progress <= 0f || icon == null) return;
++      float radius = Screen.dp(18f);
++      float offset = -radius + Screen.dp(42f) * Math.min(1f, progress);
++      float cx = back ? offset : parent.getWidth() - offset;
++      float cy = Math.max(radius, Math.min(parent.getHeight() - radius, y));
++      float scale = progress >= 1f ? 1f : 0.7f + progress * 0.2f;
++      int save = c.save();
++      c.scale(scale, scale, cx, cy);
++      c.drawCircle(cx, cy, radius, Paints.fillingPaint(Theme.headerColor()));
++      Drawables.draw(c, icon, cx - icon.getMinimumWidth() / 2f, cy - icon.getMinimumHeight() / 2f,
++        Paints.getInlineBubbleIconPaint(Theme.headerTextColor()));
++      c.restoreToCount(save);
++    }
+   }
+
+   public void startSwipe (View view) {
