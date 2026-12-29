@@ -1,7 +1,8 @@
 From: Kartatz <105828205+Kartatz@users.noreply.github.com>
 Subject: [PATCH] [TF][KILL] kill ML Kit
 
-Upstream-commit: 728ec18c4c004649c662088829299ae8bac26960
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/728ec1
 ---
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
 --- a/app/build.gradle.kts

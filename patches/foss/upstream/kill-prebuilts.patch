@@ -1,7 +1,8 @@
 From: Kartatz <105828205+Kartatz@users.noreply.github.com>
 Subject: [PATCH] [TF][KILL] kill prebuilts
 
-Upstream-commit: 2abd409efcdff44272fff1b7ad31f6e9dd079c5c
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/2abd40
 ---
 diff --git a/.gitmodules b/.gitmodules
 --- a/.gitmodules

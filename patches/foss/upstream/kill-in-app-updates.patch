@@ -1,7 +1,8 @@
 From: Kartatz <105828205+Kartatz@users.noreply.github.com>
 Subject: [PATCH] [TF][KILL] kill in-app updates
 
-Upstream-commit: 2a7673601ce32dfcdf89358f42fb2799f5b3c743
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/2a7673
 ---
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
 --- a/app/build.gradle.kts

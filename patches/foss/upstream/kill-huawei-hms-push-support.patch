@@ -1,7 +1,8 @@
 From: Kartatz <105828205+Kartatz@users.noreply.github.com>
 Subject: [PATCH] [TF][KILL] kill Huawei HMS push support
 
-Upstream-commit: 724e8781578d3fb2966d7da9bc10bf58e4dd4a35
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/724e87
 ---
 diff --git a/app/agconnect-services.json b/app/agconnect-services.json
 deleted file mode 100644

@@ -1,7 +1,8 @@
 From: Kartatz <105828205+Kartatz@users.noreply.github.com>
 Subject: [PATCH] [TF][KILL] kill Firebase Cloud Messaging
 
-Upstream-commit: 8da3e2d6641eb459c6884fde1eb19dbb9168d2ca
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/8da3e2
 ---
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
 --- a/app/build.gradle.kts

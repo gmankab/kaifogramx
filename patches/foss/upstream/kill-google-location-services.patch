@@ -1,7 +1,8 @@
 From: Kartatz <105828205+Kartatz@users.noreply.github.com>
 Subject: [PATCH] [TF][KILL] kill Google Location Services
 
-Upstream-commit: fc61b645cc0c4f3b647a7c053d5d8db6e8ae666a
+Based-on:
+https://github.com/AmanoTeam/Telegram-X-FOSS/commit/fc61b6
 ---
 diff --git a/app/src/google/main/java/org/thunderdog/challegram/location/GoogleLocationRetriever.java b/app/src/google/main/java/org/thunderdog/challegram/location/GoogleLocationRetriever.java
 deleted file mode 100644
