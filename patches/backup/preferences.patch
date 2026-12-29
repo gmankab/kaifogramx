@@ -1,0 +1,295 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Validate local settings before applying a JSON import
+
+Keep two independent preference schemas. Allow only known keys, types
+and ranges. Commit one batch and invalidate cached options afterwards.
+Omit account identities, installation state, tokens and proxy credentials.
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/backup/SettingsBackup.java b/app/src/main/java/org/thunderdog/challegram/backup/SettingsBackup.java
+new file mode 100644
+index 0000000..fa992a8
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/backup/SettingsBackup.java
+@@ -0,0 +1,280 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++package org.thunderdog.challegram.backup;
++
++import com.google.gson.Gson;
++import com.google.gson.GsonBuilder;
++import com.google.gson.JsonElement;
++import com.google.gson.JsonNull;
++import com.google.gson.JsonObject;
++import com.google.gson.Strictness;
++
++import org.thunderdog.challegram.data.TD;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.telegram.TdlibSettingsManager;
++import org.thunderdog.challegram.theme.ThemeManager;
++import org.thunderdog.challegram.unsorted.Settings;
++
++import java.util.LinkedHashMap;
++import java.util.Map;
++
++import me.vkryl.core.BitwiseUtils;
++import me.vkryl.leveldb.LevelDB;
++import moe.kirao.mgx.MoexConfig;
++
++/** Versioned, portable preferences. Never enumerate the database: it also holds login and push data. */
++public final class SettingsBackup {
++  private static final Gson JSON = new GsonBuilder().setPrettyPrinting().serializeNulls()
++    .setStrictness(Strictness.STRICT).create();
++
++  private enum Type { BOOL, INT, LONG, FLOAT, VIDEO, LANGUAGE, LANGUAGES, DRAWER, REACTIONS, COLOR, SCHEDULE }
++
++  private record Rule (Type type, long min, long max) {
++    private Object read (LevelDB db, String key) {
++      if (!db.contains(key)) return null;
++      return switch (type) {
++        case BOOL -> db.getBoolean(key, false);
++        case INT -> db.getInt(key, 0);
++        case LONG, SCHEDULE -> db.getLong(key, 0);
++        case COLOR -> db.getByte(key, (byte) 0);
++        case LANGUAGE -> db.getString(key, "");
++        case FLOAT -> db.getFloat(key, 0);
++        case VIDEO, DRAWER -> db.getIntArray(key);
++        case LANGUAGES, REACTIONS -> db.getStringArray(key);
++      };
++    }
++
++    private long number (JsonElement value) {
++      require(value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber());
++      long n = Long.parseLong(value.getAsString());
++      require(n >= min && n <= max);
++      return n;
++    }
++
++    private void checkTime (int packed) {
++      int hours = BitwiseUtils.splitIntToHour(packed);
++      int minutes = BitwiseUtils.splitIntToMinute(packed);
++      int seconds = BitwiseUtils.splitIntToSecond(packed);
++      require(hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60 && seconds >= 0 && seconds < 60);
++      require(packed == BitwiseUtils.mergeTimeToInt(hours, minutes, seconds));
++    }
++
++    private String language (JsonElement value) {
++      require(value.isJsonPrimitive() && value.getAsJsonPrimitive().isString());
++      String code = value.getAsString();
++      require(code.matches("[a-zA-Z0-9_-]{1,40}"));
++      return code;
++    }
++
++    private Object validate (JsonElement value) {
++      if (value.isJsonNull()) return null; // restore the application's default
++      switch (type) {
++        case BOOL:
++          require(value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean());
++          return value.getAsBoolean();
++        case INT: return (int) number(value);
++        case COLOR: return (byte) number(value);
++        case LONG: return number(value);
++        case SCHEDULE:
++          long schedule = number(value);
++          checkTime(BitwiseUtils.splitLongToFirstInt(schedule));
++          checkTime(BitwiseUtils.splitLongToSecondInt(schedule));
++          return schedule;
++        case FLOAT:
++          require(value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber());
++          float n = value.getAsFloat();
++          require(n >= min && n <= max);
++          return n;
++        case LANGUAGE: return language(value);
++        case REACTIONS:
++          require(value.isJsonArray() && value.getAsJsonArray().size() <= 4);
++          String[] reactions = new String[value.getAsJsonArray().size()];
++          for (int i = 0; i < reactions.length; i++) {
++            JsonElement reaction = value.getAsJsonArray().get(i);
++            require(reaction.isJsonPrimitive() && reaction.getAsJsonPrimitive().isString());
++            String key = reaction.getAsString();
++            require(!key.isEmpty() && key.length() <= 64 && !key.equals("paid"));
++            require(key.equals(TD.makeReactionKey(TD.toReactionType(key))));
++            reactions[i] = key;
++          }
++          return reactions;
++        case LANGUAGES:
++          require(value.isJsonArray() && value.getAsJsonArray().size() <= 512);
++          String[] codes = new String[value.getAsJsonArray().size()];
++          for (int i = 0; i < codes.length; i++) {
++            codes[i] = language(value.getAsJsonArray().get(i));
++          }
++          return codes;
++        case VIDEO:
++        case DRAWER:
++          require(value.isJsonArray());
++          int size = value.getAsJsonArray().size();
++          require(size > 0 && size <= (type == Type.VIDEO ? 4 : 11));
++          int[] values = new int[size];
++          int seen = 0;
++          for (int i = 0; i < size; i++) {
++            int item = (int) number(value.getAsJsonArray().get(i));
++            if (type == Type.DRAWER) {
++              require(Integer.bitCount(item) == 1 && (seen & item) == 0);
++              seen |= item;
++            } else {
++              require(item == -1 || item > 0 && item <= (i < 2 ? 16384 : i == 2 ? 240 : 1000000));
++            }
++            values[i] = item;
++          }
++          return values;
++        default: throw new AssertionError(type);
++      }
++    }
++
++    private void write (LevelDB db, String key, Object value) {
++      if (value == null) {
++        db.remove(key);
++        return;
++      }
++      switch (type) {
++        case BOOL -> db.putBoolean(key, (boolean) value);
++        case INT -> db.putInt(key, (int) value);
++        case LONG, SCHEDULE -> db.putLong(key, (long) value);
++        case COLOR -> db.putByte(key, (byte) value);
++        case LANGUAGE -> db.putString(key, (String) value);
++        case FLOAT -> db.putFloat(key, (float) value);
++        case VIDEO, DRAWER -> db.putIntArray(key, (int[]) value);
++        case LANGUAGES, REACTIONS -> db.putStringArray(key, (String[]) value);
++      }
++    }
++  }
++
++  private final boolean extra;
++  private final Tdlib tdlib;
++  private final String format;
++  private final Map<String, Rule> rules = new LinkedHashMap<>();
++
++  public SettingsBackup (boolean extra, Tdlib tdlib) {
++    this.tdlib = tdlib;
++    this.extra = extra;
++    format = extra ? "kaifogramx.extra" : "kaifogramx.settings";
++    if (extra) {
++      add(Type.BOOL, 0, 1,
++        "disable_camera_button", "disable_record_button", "disable_commands_button", "disable_send_as_button",
++        "hide_sticker_timestamp", "enable_features_button", "hide_phone_number", "rounded_stickers",
++        "hide_messages_badge", "remember_send_options", "remember_send_options_author",
++        "remember_send_options_captions", "remember_send_options_sound", "square_avatar", "blur_drawer",
++        "typing_instead_choosing", "disable_reactions", "hide_bottom_bar", "darken_drawer", "silent_message",
++        "quick_edit", "quick_featured", "disable_proxy_on_vpn", "auto_pause_resume_system_playback",
++        "header_avatar", "keep_alive_service");
++      add(Type.INT, 0, 2, "sticker_shape", "sticker_time_position", "change_size_limit",
++        "channel_bottom_action", "channel_bottom_bar_mode", "round_videos");
++      add(Type.INT, 0, 3, "change_header_text");
++      add(Type.INT, MoexConfig.STICKER_SIZE_MIN, MoexConfig.STICKER_SIZE_MAX, "sticker_size");
++      add(Type.INT, 0, 7, "auto_pause_media_types");
++      add(Type.INT, 0, 2047, "drawer_items");
++      add(Type.DRAWER, 1, 1024, "drawer_order");
++    } else {
++      add(Type.BOOL, 0, 1, "settings_restrict_content", "big_reactions_in_channels", "big_reactions_in_chats");
++      add(Type.INT, Integer.MIN_VALUE, Integer.MAX_VALUE, "settings_other", "settings_notification_flags", "player_flags");
++      add(Type.LONG, 0, Long.MAX_VALUE, "settings_other2");
++      add(Type.SCHEDULE, 0, Long.MAX_VALUE, "settings_night_mode_schedule");
++      add(Type.INT, -1, 4, "map_type");
++      add(Type.COLOR, 0, 2, "settings_color_format");
++      add(Type.LANGUAGE, 0, 0, "language_draft_translate");
++      add(Type.REACTIONS, 0, 0, "quick_reactions");
++      add(Type.INT, 1, 2, "settings_chat_style");
++      add(Type.INT, Integer.MIN_VALUE, Integer.MAX_VALUE, "settings_global_theme",
++        "settings_global_theme_daylight", "settings_global_theme_night");
++      add(Type.INT, -1, 2, "settings_map_provider", "settings_map_provider_cloud");
++      add(Type.INT, 0, 2, "settings_sticker", "settings_emoji", "settings_reaction_avatars",
++        "settings_earpiece_mode", "settings_earpiece_video_mode", "settings_iv_mode",
++        "settings_camera_type", "settings_camera_control", "preferred_audio_mode");
++      add(Type.INT, 0, 3, "settings_camera_ratio", "settings_night_mode", "settings_folders_style", "settings_auto_update");
++      add(Type.INT, 0, 7, "settings_badge_flags");
++      add(Type.INT, 0, 65535, "settings_folders_options", "settings_incognito", "pip_gravity");
++      add(Type.INT, 1, 3, "settings_chat_list_mode", "settings_chat_translate_mode");
++      add(Type.INT, 1, 2, "settings_chat_do_not_translate_mode");
++      add(Type.INT, 1, 1000, "playback_speed");
++      add(Type.FLOAT, 12, 26, "settings_font_size");
++      add(Type.FLOAT, 0, 1000000, "night_lux_max", "night_lux_max_multiply");
++      add(Type.VIDEO, -1, 1000000, "settings_video_limit");
++      add(Type.LANGUAGES, 0, 0, "settings_chat_do_not_translate_list");
++    }
++  }
++
++  private void add (Type type, long min, long max, String... keys) {
++    Rule rule = new Rule(type, min, max);
++    for (String key : keys) rules.put(key, rule);
++  }
++
++  private static void require (boolean valid) {
++    if (!valid) throw new IllegalArgumentException("Invalid settings file");
++  }
++
++  private LevelDB database () {
++    return extra ? MoexConfig.instance().config() : Settings.instance().pmc();
++  }
++
++  // These keys are per account in TGX. The JSON never includes a source account ID.
++  private String storageKey (String name) {
++    return name.startsWith("settings_global_theme") || name.equals("settings_chat_style") ?
++      TdlibSettingsManager.key(name, tdlib.id()) : name;
++  }
++
++  private static boolean builtInTheme (String name, int value) {
++    return value == switch (name) {
++      case "settings_global_theme_daylight" -> ThemeManager.restoreThemeId(value, false, false);
++      case "settings_global_theme_night" -> ThemeManager.restoreThemeId(value, false, true);
++      default -> ThemeManager.restoreThemeId(value, false);
++    };
++  }
++
++  public String exportJson () {
++    LevelDB db = database();
++    JsonObject document = new JsonObject();
++    document.addProperty("format", format);
++    document.addProperty("version", 1);
++    JsonObject values = new JsonObject();
++    for (Map.Entry<String, Rule> entry : rules.entrySet()) {
++      String key = entry.getKey();
++      String local = storageKey(key);
++      Object value = entry.getValue().read(db, db.contains(local) ? local : key);
++      if (value != null && key.startsWith("settings_global_theme") && !builtInTheme(key, (int) value)) {
++        continue; // A custom theme ID has no meaning on a different installation.
++      }
++      values.add(key, value != null ? JSON.toJsonTree(value) : JsonNull.INSTANCE);
++    }
++    document.add("values", values);
++    return JSON.toJson(document);
++  }
++
++  /** Validate the entire document before creating a LevelDB write batch. */
++  public Runnable prepareImport (String input) {
++    JsonObject document = JSON.fromJson(input, JsonObject.class);
++    require(document != null && document.size() == 3 &&
++      JSON.toJsonTree(format).equals(document.get("format")) &&
++      JSON.toJsonTree(1).equals(document.get("version")) &&
++      document.has("values") && document.get("values").isJsonObject());
++    JsonObject values = document.getAsJsonObject("values");
++    require(values.size() != 0);
++    Map<String, Object> changes = new LinkedHashMap<>();
++    for (Map.Entry<String, JsonElement> entry : values.entrySet()) {
++      Rule rule = rules.get(entry.getKey());
++      require(rule != null);
++      Object value = rule.validate(entry.getValue());
++      if (value != null && entry.getKey().startsWith("settings_global_theme")) {
++        require(builtInTheme(entry.getKey(), (int) value));
++      }
++      changes.put(entry.getKey(), value);
++    }
++    return () -> {
++      LevelDB batch = database().edit();
++      for (Map.Entry<String, Object> change : changes.entrySet()) {
++        rules.get(change.getKey()).write(batch, storageKey(change.getKey()), change.getValue());
++      }
++      if (!batch.commit()) throw new IllegalStateException("Cannot save preferences");
++      if (extra) {
++        MoexConfig.reloadPreferences();
++      } else {
++        Settings.instance().reloadPreferences();
++        tdlib.settings().reloadAppearance();
++      }
++    };
++  }
++}

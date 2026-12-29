@@ -1,0 +1,157 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Reload settings after a successful batch import
+
+Clear cached chat and theme preferences on the selected account.
+Reload extra preferences without replacing the LevelDB handle.
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/moe/kirao/mgx/MoexConfig.java b/app/src/main/java/moe/kirao/mgx/MoexConfig.java
+index e92cf8b..1eab05e 100644
+--- a/app/src/main/java/moe/kirao/mgx/MoexConfig.java
++++ b/app/src/main/java/moe/kirao/mgx/MoexConfig.java
+@@ -130,32 +130,65 @@ public class MoexConfig {
+     DRAWER_ITEM_QR_LOGIN, DRAWER_ITEM_SETTINGS, DRAWER_ITEM_MOEX_SETTINGS, DRAWER_ITEM_PROXY, DRAWER_ITEM_HELP
+   };
+ 
+-  public static boolean disableCameraButton = instance().getBoolean(KEY_DISABLE_CAMERA_BUTTON, false);
+-  public static boolean disableRecordButton = instance().getBoolean(KEY_DISABLE_RECORD_BUTTON, false);
+-  public static boolean disableCommandsButton = instance().getBoolean(KEY_DISABLE_COMMANDS_BUTTON, false);
+-  public static boolean disableSendAsButton = instance().getBoolean(KEY_DISABLE_SEND_AS_BUTTON, false);
+-  public static boolean hideStickerTimestamp = instance().getBoolean(KEY_HIDE_STICKER_TIMESTAMP, false);
+-  public static boolean allowTestDcLogin = instance().getBoolean(KEY_ALLOW_TEST_DC_LOGIN, false);
+-  public static boolean hidePhoneNumber = instance().getBoolean(KEY_HIDE_PHONE_NUMBER, false);
+-  public static int stickerShape = instance().getInt(KEY_STICKER_SHAPE, instance().getBoolean(KEY_ROUNDED_STICKERS, false) ? STICKER_SHAPE_ROUNDED : STICKER_SHAPE_DEFAULT);
+-  public static int stickerSize = MathUtils.clamp(instance().getInt(KEY_STICKER_SIZE, STICKER_SIZE_DEFAULT), STICKER_SIZE_MIN, STICKER_SIZE_MAX);
+-  public static int stickerTimePosition = instance().getInt(KEY_STICKER_TIME_POSITION, STICKER_TIME_OVERLAY);
+-  public static boolean hideMessagesBadge = instance().getBoolean(KEY_HIDE_MESSAGES_BADGE, false);
+-  public static boolean rememberOptions = instance().getBoolean(KEY_REMEMBER_SEND_OPTIONS, false);
+-  public static boolean squareAvatar = instance().getBoolean(KEY_SQUARE_AVATAR, false);
+-  public static boolean blurDrawer = instance().getBoolean(KEY_BLUR_DRAWER, false);
+-  public static boolean typingInsteadChoosing = instance().getBoolean(KEY_TYPING_INSTEAD_CHOOSING, true);
+-  public static boolean disableReactions = instance().getBoolean(KEY_DISABLE_REACTIONS, false);
+-  public static int channelBottomAction = instance().getInt(KEY_CHANNEL_BOTTOM_ACTION, CHANNEL_BOTTOM_ACTION_DISCUSS);
+-  public static int channelBottomBarMode = instance().getInt(KEY_CHANNEL_BOTTOM_BAR_MODE, instance().getBoolean(KEY_HIDE_BOTTOM_BAR, false) ? CHANNEL_BOTTOM_BAR_ROUND : CHANNEL_BOTTOM_BAR_COLLAPSE);
+-  public static boolean darkenDrawer = instance().getBoolean(KEY_DARKEN_DRAWER, false);
+-  public static boolean silentMessage = instance().getBoolean(KEY_SILENT_MESSAGE, false);
+-  public static boolean quickEdit = instance().getBoolean(KEY_CHAT_QUICK_EDIT, false);
+-  public static boolean quickFeatured = instance().getBoolean(KEY_CHAT_QUICK_FEATURED, false);
+-  public static boolean disableProxyOnVpn = instance().getBoolean(KEY_DISABLE_PROXY_ON_VPN, false);
+-  public static boolean autoPauseResumeSystemPlayback = instance().getBoolean(KEY_AUTO_PAUSE_RESUME, false);
+-  public static boolean headerAvatar = instance().getBoolean(KEY_HEADER_AVATAR, false);
+-  public static int drawerItems = instance().getInt(KEY_DRAWER_ITEMS, DRAWER_ITEMS_DEFAULT);
++  public static boolean disableCameraButton;
++  public static boolean disableRecordButton;
++  public static boolean disableCommandsButton;
++  public static boolean disableSendAsButton;
++  public static boolean hideStickerTimestamp;
++  public static boolean allowTestDcLogin;
++  public static boolean hidePhoneNumber;
++  public static int stickerShape;
++  public static int stickerSize;
++  public static int stickerTimePosition;
++  public static boolean hideMessagesBadge;
++  public static boolean rememberOptions;
++  public static boolean squareAvatar;
++  public static boolean blurDrawer;
++  public static boolean typingInsteadChoosing;
++  public static boolean disableReactions;
++  public static int channelBottomAction;
++  public static int channelBottomBarMode;
++  public static boolean darkenDrawer;
++  public static boolean silentMessage;
++  public static boolean quickEdit;
++  public static boolean quickFeatured;
++  public static boolean disableProxyOnVpn;
++  public static boolean autoPauseResumeSystemPlayback;
++  public static boolean headerAvatar;
++  public static int drawerItems;
++
++  static {
++    reloadPreferences();
++  }
++
++  public static void reloadPreferences () {
++    disableCameraButton = instance().getBoolean(KEY_DISABLE_CAMERA_BUTTON, false);
++    disableRecordButton = instance().getBoolean(KEY_DISABLE_RECORD_BUTTON, false);
++    disableCommandsButton = instance().getBoolean(KEY_DISABLE_COMMANDS_BUTTON, false);
++    disableSendAsButton = instance().getBoolean(KEY_DISABLE_SEND_AS_BUTTON, false);
++    hideStickerTimestamp = instance().getBoolean(KEY_HIDE_STICKER_TIMESTAMP, false);
++    allowTestDcLogin = instance().getBoolean(KEY_ALLOW_TEST_DC_LOGIN, false);
++    hidePhoneNumber = instance().getBoolean(KEY_HIDE_PHONE_NUMBER, false);
++    stickerShape = instance().getInt(KEY_STICKER_SHAPE, instance().getBoolean(KEY_ROUNDED_STICKERS, false) ? STICKER_SHAPE_ROUNDED : STICKER_SHAPE_DEFAULT);
++    stickerSize = MathUtils.clamp(instance().getInt(KEY_STICKER_SIZE, STICKER_SIZE_DEFAULT), STICKER_SIZE_MIN, STICKER_SIZE_MAX);
++    stickerTimePosition = instance().getInt(KEY_STICKER_TIME_POSITION, STICKER_TIME_OVERLAY);
++    hideMessagesBadge = instance().getBoolean(KEY_HIDE_MESSAGES_BADGE, false);
++    rememberOptions = instance().getBoolean(KEY_REMEMBER_SEND_OPTIONS, false);
++    squareAvatar = instance().getBoolean(KEY_SQUARE_AVATAR, false);
++    blurDrawer = instance().getBoolean(KEY_BLUR_DRAWER, false);
++    typingInsteadChoosing = instance().getBoolean(KEY_TYPING_INSTEAD_CHOOSING, true);
++    disableReactions = instance().getBoolean(KEY_DISABLE_REACTIONS, false);
++    channelBottomAction = instance().getInt(KEY_CHANNEL_BOTTOM_ACTION, CHANNEL_BOTTOM_ACTION_DISCUSS);
++    channelBottomBarMode = instance().getInt(KEY_CHANNEL_BOTTOM_BAR_MODE, instance().getBoolean(KEY_HIDE_BOTTOM_BAR, false) ? CHANNEL_BOTTOM_BAR_ROUND : CHANNEL_BOTTOM_BAR_COLLAPSE);
++    darkenDrawer = instance().getBoolean(KEY_DARKEN_DRAWER, false);
++    silentMessage = instance().getBoolean(KEY_SILENT_MESSAGE, false);
++    quickEdit = instance().getBoolean(KEY_CHAT_QUICK_EDIT, false);
++    quickFeatured = instance().getBoolean(KEY_CHAT_QUICK_FEATURED, false);
++    disableProxyOnVpn = instance().getBoolean(KEY_DISABLE_PROXY_ON_VPN, false);
++    autoPauseResumeSystemPlayback = instance().getBoolean(KEY_AUTO_PAUSE_RESUME, false);
++    headerAvatar = instance().getBoolean(KEY_HEADER_AVATAR, false);
++    drawerItems = instance().getInt(KEY_DRAWER_ITEMS, DRAWER_ITEMS_DEFAULT);
++  }
+ 
+   private MoexConfig () {
+     File configDir = new File(AppContext.get().getFilesDir(), "moexconf");
+diff --git a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibSettingsManager.java b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibSettingsManager.java
+index c8d5cc8..744d78d 100644
+--- a/app/src/main/java/org/thunderdog/challegram/telegram/TdlibSettingsManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/telegram/TdlibSettingsManager.java
+@@ -199,9 +199,8 @@ public class TdlibSettingsManager implements CleanupStartupDelegate {
+     }, editor);
+     editor.apply();
+ 
+-    _globalTheme = _globalThemeDaylight = _globalThemeNight = null;
++    reloadAppearance();
+     _notificationErrorCount = _callErrorCount = null;
+-    _chatStyle = null;
+     _forcePlainModeInChannels = null;
+     _userPreferences = null;
+     _localChatIdsCount = null;
+@@ -336,6 +335,11 @@ public class TdlibSettingsManager implements CleanupStartupDelegate {
+     return Settings.instance().getString(key(CONFIG_KEY, tdlib.id()), null);
+   }
+ 
++  public void reloadAppearance () {
++    _globalTheme = _globalThemeDaylight = _globalThemeNight = null;
++    _chatStyle = null;
++  }
++
+   public void replaceGlobalTheme (TdlibSettingsManager otherSettings) {
+     int theme = otherSettings.globalTheme();
+     int daylightTheme = otherSettings.globalDaylightTheme();
+diff --git a/app/src/main/java/org/thunderdog/challegram/unsorted/Settings.java b/app/src/main/java/org/thunderdog/challegram/unsorted/Settings.java
+index 7ca3e31..7e496ee 100644
+--- a/app/src/main/java/org/thunderdog/challegram/unsorted/Settings.java
++++ b/app/src/main/java/org/thunderdog/challegram/unsorted/Settings.java
+@@ -961,6 +961,21 @@ public class Settings {
+     resetOther();
+   }
+ 
++  // Invalidate only the preferences changed by a portable settings import.
++  public void reloadPreferences () {
++    _settings = _nightMode = _stickerMode = _emojiMode = _reactionAvatarsMode = null;
++    _autoUpdateMode = _incognitoMode = _badgeFlags = _notificationFlags = null;
++    _preferredAudioPlaybackMode = _mapProviderType = _mapProviderTypeCloud = null;
++    _chatTranslateMode = _chatDoNotTranslateMode = _chatListMode = null;
++    _chatFolderOptions = _chatFolderStyle = _playbackSpeed = null;
++    _newSettings = _nightModeSchedule = null;
++    _nightModeAutoLux = _chatFontSize = null;
++    _chatDoNotTranslateLanguages = null;
++    quickReactions = null;
++    colorFormat = -1;
++    preferredVideoLimit = null;
++  }
++
+   public LevelDB edit () {
+     return pmc.edit();
+   }

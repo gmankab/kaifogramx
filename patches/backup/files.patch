@@ -1,0 +1,187 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Use the desktop file chooser for plain JSON backups
+
+Send settings through a pipe to the GTK helper. Show the section name
+and ask before replacing existing preferences.
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/backup/JsonFile.java b/app/src/main/java/org/thunderdog/challegram/backup/JsonFile.java
+new file mode 100644
+index 0000000..c2ffede
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/backup/JsonFile.java
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++package org.thunderdog.challegram.backup;
++
++import android.widget.Toast;
++
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.navigation.ViewController;
++import org.thunderdog.challegram.tool.UI;
++
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.nio.charset.StandardCharsets;
++import java.util.function.Consumer;
++
++/** Use the desktop file portal without granting blanket access to the home directory. */
++public final class JsonFile {
++  private static final String PICKER = "/app/bin/kaifogram-json";
++  private static final int MAX_BYTES = 128 * 1024;
++
++  public static void save (ViewController<?> owner, String name, String json) {
++    select(owner, name, json, ignored -> UI.showToast(R.string.JsonSaved, Toast.LENGTH_SHORT));
++  }
++
++  public static void open (ViewController<?> owner, Consumer<String> onFile) {
++    select(owner, null, null, onFile);
++  }
++
++  private static void select (ViewController<?> owner, String name, String json, Consumer<String> onFile) {
++    new Thread(() -> {
++      Process process = null;
++      try {
++        process = (name == null ? new ProcessBuilder(PICKER) : new ProcessBuilder(PICKER, name)).start();
++        try (OutputStream output = process.getOutputStream()) {
++          if (json != null) output.write(json.getBytes(StandardCharsets.UTF_8));
++        }
++        ByteArrayOutputStream data = new ByteArrayOutputStream();
++        try (InputStream input = process.getInputStream()) {
++          byte[] buffer = new byte[4096];
++          int count;
++          while ((count = input.read(buffer)) != -1) {
++            if (data.size() + count > MAX_BYTES) throw new IOException();
++            data.write(buffer, 0, count);
++          }
++        }
++        int status = process.waitFor();
++        if (status == 2) return;
++        if (status != 0) throw new IOException();
++        String result = new String(data.toByteArray(), StandardCharsets.UTF_8);
++        UI.post(() -> {
++          if (!owner.isDestroyed() && owner.isFocused()) onFile.accept(result);
++        });
++      } catch (IOException | SecurityException error) {
++        UI.post(() -> {
++          if (!owner.isDestroyed()) UI.showToast(R.string.JsonFileError, Toast.LENGTH_LONG);
++        });
++      } catch (InterruptedException e) {
++        Thread.currentThread().interrupt();
++      } finally {
++        if (process != null) process.destroy();
++      }
++    }, "JSON file picker").start();
++  }
++
++  private JsonFile () { }
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/ui/BackupController.java b/app/src/main/java/org/thunderdog/challegram/ui/BackupController.java
+new file mode 100644
+index 0000000..372bd6d
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/ui/BackupController.java
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++package org.thunderdog.challegram.ui;
++
++import android.content.Context;
++import android.view.View;
++import android.widget.Toast;
++
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.backup.JsonFile;
++import org.thunderdog.challegram.backup.SettingsBackup;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.v.CustomRecyclerView;
++
++import java.util.ArrayList;
++
++public final class BackupController extends RecyclerViewController<Void> implements View.OnClickListener {
++  public BackupController (Context context, Tdlib tdlib) {
++    super(context, tdlib);
++  }
++
++  @Override public int getId () { return R.id.controller_backup; }
++
++  @Override public CharSequence getName () {
++    return Lang.getString(R.string.BackupTransfer);
++  }
++
++  @Override protected void onCreateView (Context context, CustomRecyclerView recyclerView) {
++    SettingsAdapter adapter = new SettingsAdapter(this);
++    ArrayList<ListItem> items = new ArrayList<>();
++    section(items, R.string.BackupGeneral, R.id.btn_exportGeneral, R.id.btn_importGeneral);
++    section(items, R.string.MoexSettings, R.id.btn_exportExtra, R.id.btn_importExtra);
++    items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.BackupPlainJson));
++    adapter.setItems(items, false);
++    recyclerView.setAdapter(adapter);
++  }
++
++  private static void section (ArrayList<ListItem> items, int title, int export, int restore) {
++    items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, title));
++    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++    items.add(new ListItem(ListItem.TYPE_SETTING, export, R.drawable.baseline_file_download_24, R.string.ExportJson));
++    items.add(new ListItem(ListItem.TYPE_SEPARATOR));
++    items.add(new ListItem(ListItem.TYPE_SETTING, restore, R.drawable.baseline_folder_24, R.string.ImportJson));
++    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++  }
++
++  @Override public void onClick (View view) {
++    int id = view.getId();
++    boolean extra = id == R.id.btn_exportExtra || id == R.id.btn_importExtra;
++    SettingsBackup backup = new SettingsBackup(extra, tdlib);
++    if (id == R.id.btn_exportGeneral || id == R.id.btn_exportExtra) {
++      JsonFile.save(this, extra ? "kaifogramx-options.json" : "kaifogramx-settings.json", backup.exportJson());
++    } else if (id == R.id.btn_importGeneral || id == R.id.btn_importExtra) {
++      JsonFile.open(this, input -> {
++        final Runnable apply;
++        try {
++          apply = backup.prepareImport(input);
++        } catch (RuntimeException invalid) {
++          UI.showToast(R.string.JsonInvalid, Toast.LENGTH_LONG);
++          return;
++        }
++        String section = Lang.getString(extra ? R.string.MoexSettings : R.string.BackupGeneral);
++        showConfirm(Lang.getString(R.string.RestoreJsonConfirm, section), Lang.getString(R.string.ImportJson), () -> {
++          try {
++            apply.run();
++            UI.showToast(R.string.JsonRestored, Toast.LENGTH_LONG);
++          } catch (IllegalStateException error) {
++            UI.showToast(R.string.JsonFileError, Toast.LENGTH_LONG);
++          }
++        });
++      });
++    }
++  }
++}
+diff --git a/app/src/main/res/values/backup.xml b/app/src/main/res/values/backup.xml
+new file mode 100644
+index 0000000..839b3e3
+--- /dev/null
++++ b/app/src/main/res/values/backup.xml
+@@ -0,0 +1,19 @@
++<resources>
++  <item type="id" name="controller_backup" />
++  <item type="id" name="btn_backups" />
++  <item type="id" name="btn_exportGeneral" />
++  <item type="id" name="btn_importGeneral" />
++  <item type="id" name="btn_exportExtra" />
++  <item type="id" name="btn_importExtra" />
++
++  <string name="BackupTransfer">Import and export</string>
++  <string name="BackupGeneral">General settings</string>
++  <string name="BackupPlainJson">Each section saves a separate plain JSON file. General settings include the selected account’s built-in themes and chat style. Custom themes, messages, login data, passcodes, and proxy credentials are excluded.</string>
++  <string name="ExportJson">Export to JSON</string>
++  <string name="ImportJson">Import from JSON</string>
++  <string name="JsonSaved">JSON file saved</string>
++  <string name="JsonFileError">Could not open or save the JSON file.</string>
++  <string name="JsonInvalid">Invalid file for this section. No settings were changed.</string>
++  <string name="RestoreJsonConfirm">Replace the preferences in “%1$s” with the values in this file?</string>
++  <string name="JsonRestored">Settings imported. Reopen the app to refresh all screens.</string>
++</resources>

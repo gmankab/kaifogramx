@@ -1,0 +1,61 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Expose import and export in both settings menus
+
+Use the same backup screen from General settings and the extra options.
+
+Assisted-by: gpt-6.3 astra persistent
+---
+diff --git a/app/src/main/java/moe/kirao/mgx/ui/SettingsMoexController.java b/app/src/main/java/moe/kirao/mgx/ui/SettingsMoexController.java
+index feb29ae..9f82a17 100755
+--- a/app/src/main/java/moe/kirao/mgx/ui/SettingsMoexController.java
++++ b/app/src/main/java/moe/kirao/mgx/ui/SettingsMoexController.java
+@@ -19,6 +19,7 @@ import org.thunderdog.challegram.telegram.Tdlib;
+ import org.thunderdog.challegram.theme.ColorId;
+ import org.thunderdog.challegram.ui.ListItem;
+ import org.thunderdog.challegram.ui.RecyclerViewController;
++import org.thunderdog.challegram.ui.BackupController;
+ import org.thunderdog.challegram.ui.SettingHolder;
+ import org.thunderdog.challegram.ui.SettingsAdapter;
+ import org.thunderdog.challegram.unsorted.Settings;
+@@ -79,7 +80,9 @@ public class SettingsMoexController extends RecyclerViewController<SettingsMoexC
+     int viewId = v.getId();
+     SettingsMoexController c = new SettingsMoexController(context, tdlib);
+ 
+-    if (viewId == R.id.btn_GeneralMoexSettings) {
++    if (viewId == R.id.btn_backups) {
++      navigateTo(new BackupController(context(), tdlib));
++    } else if (viewId == R.id.btn_GeneralMoexSettings) {
+       c.setArguments(new SettingsMoexController.Args(SettingsMoexController.CATEGORY_GENERAL));
+       navigateTo(c);
+     } else if (viewId == R.id.btn_InterfaceMoexSettings) {
+@@ -715,6 +718,8 @@ public class SettingsMoexController extends RecyclerViewController<SettingsMoexC
+         items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+         items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_GeneralMoexSettings, R.drawable.baseline_settings_24, R.string.GeneralMoexSettings));
+         items.add(new ListItem(ListItem.TYPE_SEPARATOR));
++        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_backups, R.drawable.baseline_import_export_24, R.string.BackupTransfer));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+         items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_InterfaceMoexSettings, R.drawable.baseline_extension_24, R.string.InterfaceMoexSettings));
+         items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+         items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_ChatsMoexSettings, R.drawable.baseline_chat_bubble_24, R.string.ChatsMoexSettings));
+diff --git a/app/src/main/java/org/thunderdog/challegram/ui/SettingsController.java b/app/src/main/java/org/thunderdog/challegram/ui/SettingsController.java
+index 427ba7b..38167e6 100755
+--- a/app/src/main/java/org/thunderdog/challegram/ui/SettingsController.java
++++ b/app/src/main/java/org/thunderdog/challegram/ui/SettingsController.java
+@@ -734,6 +734,8 @@ public class SettingsController extends ViewController<Void> implements
+ 
+     items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_moexSettings, R.drawable.templarian_baseline_flask_24, R.string.MoexSettings));
+     items.add(new ListItem(ListItem.TYPE_SEPARATOR));
++    items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_backups, R.drawable.baseline_import_export_24, R.string.BackupTransfer));
++    items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+     if (!isBot) {
+       items.add(new ListItem(
+         notificationErrorDescriptionRes != 0 ?
+@@ -1413,6 +1415,8 @@ public class SettingsController extends ViewController<Void> implements
+       tdlib.ui().openCallSettings(this);
+     } else if (viewId == R.id.btn_devices) {
+       navigateTo(new SettingsSessionsController(context, tdlib));
++    } else if (viewId == R.id.btn_backups) {
++      navigateTo(new BackupController(context(), tdlib));
+     } else if (viewId == R.id.btn_moexSettings) {
+       navigateTo(new SettingsMoexController(context, tdlib));
+     } else if (viewId == R.id.btn_checkUpdates) {
