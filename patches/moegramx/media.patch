@@ -1,0 +1,975 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Integrate the MoeGramX media player, audio focus and downloads
+
+Port the changes from moeCrafters/moeGramX to Telegram X FOSS 1840.
+Keep the FOSS plugin and service configuration when resolving overlaps.
+
+Upstream-base: 65d87dec04e77f9fe7307e9e7c3bb37c5cbb9364
+Upstream-commit: adcc1d8b4dc25e80d64799dc83b304f2d749cac6
+Upstream-authors: Kira Roubin, immat0x1, Vladislav Opolev
+Assisted-by: gpt-6.3 astra medium
+---
+diff --git a/app/jni/third_party/telegram_intro/IntroRenderer.c b/app/jni/third_party/telegram_intro/IntroRenderer.c
+--- a/app/jni/third_party/telegram_intro/IntroRenderer.c
++++ b/app/jni/third_party/telegram_intro/IntroRenderer.c
+@@ -2219,11 +2219,9 @@ JNIEXPORT void Java_org_thunderdog_challegram_N_onDrawFrame(JNIEnv *env, jclass
+             draw_textured_shape(&telegram_sphere, main_matrix, NORMAL);
+ 
+             float tt = MINf(0, (float) (-M_PI * 125.0f / 180.0f + time * M_PI * 2 * 1.5f));
+-            float dx = sinf(tt) * 75;
+-            float dy = -sinf(tt) * 60;
+-            telegram_plane.params.position = xyzMake(dx, dy, 0);
++            telegram_plane.params.position = xyzMake(0, 0, 0);
+             float scale = (cosf(tt) + 1) * 0.5f;
+-            telegram_plane.params.scale = xyzMake(cosf(tt) * scale, scale, 1);
++            telegram_plane.params.scale = xyzMake(scale, scale, 1);
+ 
+             if (tt < D2R(125)) {
+                 glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+@@ -2238,14 +2236,11 @@ JNIEXPORT void Java_org_thunderdog_challegram_N_onDrawFrame(JNIEnv *env, jclass
+ 
+             double tt = time * M_PI * 2 * 1.5f;
+ 
+-            float dx = (float) sin(tt) * 75;
+-            float dy = (float) -sin(tt) * 60;
+-
+-            telegram_plane.params.position = xyzMake(dx, dy, 0);
++            telegram_plane.params.position = xyzMake(0, 0, 0);
+ 
+             float scale = (float) (cos(tt) + 1) * 0.5f;
+ 
+-            telegram_plane.params.scale = xyzMake((float) cos(tt) * scale, scale, 1);
++            telegram_plane.params.scale = xyzMake(scale, scale, 1);
+ 
+             if (tt < D2R(125)) {
+                 glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+@@ -2775,7 +2770,7 @@ JNIEXPORT void Java_org_thunderdog_challegram_N_onSurfaceCreated(JNIEnv *env, jc
+ 
+     telegram_sphere = create_textured_rectangle(CSizeMake(148, 148), telegram_sphere_texture);
+     telegram_plane = create_textured_rectangle(CSizeMake(82, 74), telegram_plane_texture);
+-    telegram_plane.params.anchor = xyzMake(6, -5, 0);
++    telegram_plane.params.anchor = xyzMake(0, 0, 0);
+ 
+     fast_body = create_textured_rectangle(CSizeMake(148, 148), fast_body_texture);
+ 
+@@ -2895,4 +2890,4 @@ JNIEXPORT void Java_org_thunderdog_challegram_N_onSurfaceChanged(JNIEnv *env, jc
+     set_y_offset_objects(offset_y);
+     y_offset_absolute = a1;
+     mat4x4_stars(stars_matrix, 45, 1, -1000, 0, width, height);
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/filegen/PhotoGenerationInfo.java b/app/src/main/java/org/thunderdog/challegram/filegen/PhotoGenerationInfo.java
+--- a/app/src/main/java/org/thunderdog/challegram/filegen/PhotoGenerationInfo.java
++++ b/app/src/main/java/org/thunderdog/challegram/filegen/PhotoGenerationInfo.java
+@@ -38,9 +38,10 @@ import java.io.InputStream;
+ 
+ import me.vkryl.core.MathUtils;
+ import me.vkryl.core.StringUtils;
++import moe.kirao.mgx.MoexConfig;
+ 
+ public class PhotoGenerationInfo extends GenerationInfo {
+-  public static final int SIZE_LIMIT = 1280;
++  public static int SIZE_LIMIT = setSizeLimit();
+ 
+   private int rotation; // 0, 90, 180 or 270
+   private boolean isFiltered;
+@@ -461,4 +462,17 @@ public class PhotoGenerationInfo extends GenerationInfo {
+ 
+     return b.toString();
+   }
++
++  public static int setSizeLimit () {
++    int size = MoexConfig.instance().getSizeLimit();
++    switch (size) {
++      case 0:
++        return 800;
++      default:
++      case 1:
++        return 1280;
++      case 2:
++        return 2560;
++    }
++  }
+ }
+diff --git a/app/src/main/java/org/thunderdog/challegram/loader/AvatarReceiver.java b/app/src/main/java/org/thunderdog/challegram/loader/AvatarReceiver.java
+--- a/app/src/main/java/org/thunderdog/challegram/loader/AvatarReceiver.java
++++ b/app/src/main/java/org/thunderdog/challegram/loader/AvatarReceiver.java
+@@ -10,6 +10,8 @@ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ import androidx.annotation.UiThread;
+ 
++import moe.kirao.mgx.MoexConfig;
++
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.component.dialogs.ChatView;
+ import org.thunderdog.challegram.data.AvatarPlaceholder;
+@@ -1126,7 +1128,7 @@ public class AvatarReceiver implements Receiver, ChatListener, TdlibCache.UserDa
+       float maxRadius = Math.min(getWidth(), getHeight()) / 2f;
+       float defaultAvatarRadius = defaultAvatarRadiusPropertyId != 0 ? Theme.getProperty(defaultAvatarRadiusPropertyId) : -1.0f;
+       if (defaultAvatarRadius == -1.0f) {
+-        defaultAvatarRadius = Theme.getProperty(PropertyId.AVATAR_RADIUS);
++        defaultAvatarRadius = Theme.getProperty(MoexConfig.squareAvatar ? PropertyId.SUBTITLE_ALPHA : PropertyId.AVATAR_RADIUS);
+       }
+       float forumAvatarRadius = forumAvatarRadiusPropertyId != 0 ? Theme.getProperty(forumAvatarRadiusPropertyId) : -1.0f;
+       if (forumAvatarRadius == -1.0f) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/loader/ImageActor.java b/app/src/main/java/org/thunderdog/challegram/loader/ImageActor.java
+--- a/app/src/main/java/org/thunderdog/challegram/loader/ImageActor.java
++++ b/app/src/main/java/org/thunderdog/challegram/loader/ImageActor.java
+@@ -17,7 +17,6 @@ package org.thunderdog.challegram.loader;
+ import android.graphics.Bitmap;
+ import android.os.CancellationSignal;
+ 
+-import androidx.media3.extractor.metadata.id3.ApicFrame;
+ import androidx.palette.graphics.Palette;
+ 
+ import org.drinkless.tdlib.TdApi;
+@@ -155,16 +154,16 @@ public class ImageActor implements ImageReader.Listener, AudioController.ApicLis
+   // Apic loader
+ 
+   private void requestApic (ImageApicFile file) {
+-    ApicFrame apicFrame = TdlibManager.instance().audio().requestApic(file.tdlib(), file.getMessage(), this);
+-    if (apicFrame != null) {
+-      onApicLoaded(file.tdlib(), file.getMessage(), apicFrame);
++    byte[] pictureData = TdlibManager.instance().audio().requestApic(file.tdlib(), file.getMessage(), this);
++    if (pictureData != null) {
++      onApicLoaded(file.tdlib(), file.getMessage(), pictureData);
+     }
+   }
+ 
+   @Override
+-  public void onApicLoaded (Tdlib tdlib, TdApi.Message message, ApicFrame apicFrame) {
++  public void onApicLoaded (Tdlib tdlib, TdApi.Message message, byte[] pictureData) {
+     if (!isCancelled) {
+-      ((ImageApicFile) file).setApicFrame(apicFrame);
++      ((ImageApicFile) file).setPictureData(pictureData);
+       ImageReader.instance().readImage(this, file, null, this);
+     }
+   }
+diff --git a/app/src/main/java/org/thunderdog/challegram/loader/ImageApicFile.java b/app/src/main/java/org/thunderdog/challegram/loader/ImageApicFile.java
+--- a/app/src/main/java/org/thunderdog/challegram/loader/ImageApicFile.java
++++ b/app/src/main/java/org/thunderdog/challegram/loader/ImageApicFile.java
+@@ -14,8 +14,6 @@
+  */
+ package org.thunderdog.challegram.loader;
+ 
+-import androidx.media3.extractor.metadata.id3.ApicFrame;
+-
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.data.TD;
+ import org.thunderdog.challegram.telegram.Tdlib;
+@@ -32,14 +30,14 @@ public class ImageApicFile extends ImageFile {
+     return message;
+   }
+ 
+-  private ApicFrame resultFrame;
++  private byte[] pictureData;
+ 
+-  public void setApicFrame (ApicFrame frame) {
+-    this.resultFrame = frame;
++  public void setPictureData (byte[] pictureData) {
++    this.pictureData = pictureData;
+   }
+ 
+-  public ApicFrame getApic () {
+-    return resultFrame;
++  public byte[] getPictureData () {
++    return pictureData;
+   }
+ 
+   @Override
+diff --git a/app/src/main/java/org/thunderdog/challegram/loader/ImageReader.java b/app/src/main/java/org/thunderdog/challegram/loader/ImageReader.java
+--- a/app/src/main/java/org/thunderdog/challegram/loader/ImageReader.java
++++ b/app/src/main/java/org/thunderdog/challegram/loader/ImageReader.java
+@@ -103,7 +103,7 @@ public class ImageReader {
+     }
+ 
+     if (file instanceof ImageApicFile) {
+-      readBytes(file, ((ImageApicFile) file).getApic().pictureData, listener);
++      readBytes(file, ((ImageApicFile) file).getPictureData(), listener);
+       return;
+     }
+ 
+diff --git a/app/src/main/java/org/thunderdog/challegram/loader/gif/GifActor.java b/app/src/main/java/org/thunderdog/challegram/loader/gif/GifActor.java
+--- a/app/src/main/java/org/thunderdog/challegram/loader/gif/GifActor.java
++++ b/app/src/main/java/org/thunderdog/challegram/loader/gif/GifActor.java
+@@ -416,7 +416,9 @@ public class GifActor implements GifState.Callback, TGPlayerController.TrackChan
+           resolution = Math.min(Screen.dp(40), 120);
+           break;
+         case GifFile.OptimizationMode.NONE:
+-          resolution = Math.min(Screen.dp(TGMessageSticker.MAX_STICKER_SIZE), 384);
++          resolution = file.getRequestedSize() > Screen.dp(TGMessageSticker.MAX_STICKER_SIZE) ?
++            Math.min(file.getRequestedSize(), 512) :
++            Math.min(Screen.dp(TGMessageSticker.MAX_STICKER_SIZE), 384);
+           break;
+         default:
+           throw new UnsupportedOperationException();
+diff --git a/app/src/main/java/org/thunderdog/challegram/mediaview/MediaViewController.java b/app/src/main/java/org/thunderdog/challegram/mediaview/MediaViewController.java
+--- a/app/src/main/java/org/thunderdog/challegram/mediaview/MediaViewController.java
++++ b/app/src/main/java/org/thunderdog/challegram/mediaview/MediaViewController.java
+@@ -200,6 +200,7 @@ import tgx.td.ChatId;
+ import tgx.td.MessageId;
+ import tgx.td.Td;
+ import tgx.td.TdConstants;
++import moe.kirao.mgx.utils.SystemUtils;
+ 
+ public class MediaViewController extends ViewController<MediaViewController.Args> implements
+   PopupLayout.AnimatedPopupProvider, FactorAnimator.Target, View.OnClickListener,
+@@ -362,6 +363,7 @@ public class MediaViewController extends ViewController<MediaViewController.Args
+     public static final int FLAG_DISALLOW_SET_DESTRUCTION_TIMER = 1 << 1;
+     public static final int FLAG_DELETE_FILE_ON_EXIT = 1 << 2;
+     public static final int FLAG_DISALLOW_SEND_BUTTON_HAPTIC_MENU = 1 << 3;
++    public static final int FLAG_CLOSE_SECRET_ON_TAP = 1 << 4;
+ 
+     public Args setFlag (int flag) {
+       this.flags = BitwiseUtils.setFlag(flags, flag, true);
+@@ -1689,14 +1691,18 @@ public class MediaViewController extends ViewController<MediaViewController.Args
+       strings.append(item.isVideo() ? R.string.ReplaceVideo : R.string.ReplaceImage);
+     }
+ 
+-    if (item.isLoaded() && item.canBeSaved()) {
+-      if ((item.isVideo() && !item.isGifType()) || (getArgumentsStrict().forceOpenIn)) {
+-        ids.append(R.id.btn_open);
+-        strings.append(R.string.OpenInExternalApp);
++      if (item.isLoaded() && item.canBeSaved()) {
++        if ((item.isVideo() && !item.isGifType()) || (getArgumentsStrict().forceOpenIn)) {
++          ids.append(R.id.btn_open);
++          strings.append(R.string.OpenInExternalApp);
++        }
++        ids.append(R.id.btn_saveToGallery);
++        strings.append(R.string.SaveToGallery);
++        if (item.isPhoto() || (item.isAvatar() && !item.isAnimatedAvatar())) {
++          ids.append(R.id.btn_copyPhoto);
++          strings.append(R.string.CopyPhoto);
++        }
+       }
+-      ids.append(R.id.btn_saveToGallery);
+-      strings.append(R.string.SaveToGallery);
+-    }
+ 
+     if (mode != MODE_SECRET && mode != MODE_GALLERY && item.canBeSaved() && item.canBeShared()) {
+       ids.append(R.id.btn_share);
+@@ -1834,6 +1840,13 @@ public class MediaViewController extends ViewController<MediaViewController.Args
+       });
+     } else if (id == R.id.btn_videoDecoder) {
+       showVideoDecoders();
++    } else if (id == R.id.btn_copyPhoto) {
++      TdApi.File file = item.getTargetFile();
++      tdlib.files().isFileLoadedAndExists(file, isLoadedAndExists -> {
++        if (isLoadedAndExists) {
++          runOnUiThreadOptional(() -> SystemUtils.copyFileToClipboard(file, R.string.CopiedPhoto));
++        }
++      });
+     } else if (id == R.id.btn_saveGif) {
+       TdApi.File file = item.getTargetFile();
+       if (file != null) {
+@@ -5291,7 +5304,10 @@ public class MediaViewController extends ViewController<MediaViewController.Args
+         if (slideAnimator != null && slideAnimator.isAnimating()) {
+           return true;
+         }
+-        if (mode == MODE_SECRET || inCaption || (disallowIntercept && e.getAction() != MotionEvent.ACTION_DOWN)) {
++        if (mode == MODE_SECRET) {
++          return true;
++        }
++        if (inCaption || (disallowIntercept && e.getAction() != MotionEvent.ACTION_DOWN)) {
+           return super.onInterceptTouchEvent(e);
+         }
+         switch (e.getAction()) {
+@@ -5346,6 +5362,9 @@ public class MediaViewController extends ViewController<MediaViewController.Args
+           return true;
+         }
+         if (mode == MODE_SECRET) {
++          if (e.getAction() == MotionEvent.ACTION_UP && hasFlag(Args.FLAG_CLOSE_SECRET_ON_TAP)) {
++            forceClose();
++          }
+           return true;
+         }
+         flingDetector.onTouchEvent(e);
+@@ -8744,7 +8763,7 @@ public class MediaViewController extends ViewController<MediaViewController.Args
+     openWithArgs(context, args);
+   }
+ 
+-  public static MediaViewController openSecret (TGMessageMedia photo) {
++  public static MediaViewController openSecret (TGMessageMedia photo, boolean closeOnTap) {
+     ViewController<?> context = photo.controller();
+     MediaItem item = MediaItem.valueOf(context.context(), context.tdlib(), photo.getMessage());
+     if (item == null) {
+@@ -8754,6 +8773,7 @@ public class MediaViewController extends ViewController<MediaViewController.Args
+     stack.set(item);
+     item.setSecretPhoto(photo);
+     Args args = new Args(context, MODE_SECRET, stack);
++    args.setFlag(Args.FLAG_CLOSE_SECRET_ON_TAP, closeOnTap);
+     return openWithArgs(context, args);
+   }
+ 
+diff --git a/app/src/main/java/org/thunderdog/challegram/mediaview/VideoPlayerView.java b/app/src/main/java/org/thunderdog/challegram/mediaview/VideoPlayerView.java
+--- a/app/src/main/java/org/thunderdog/challegram/mediaview/VideoPlayerView.java
++++ b/app/src/main/java/org/thunderdog/challegram/mediaview/VideoPlayerView.java
+@@ -85,6 +85,8 @@ import java.util.concurrent.atomic.AtomicInteger;
+ import me.vkryl.android.widget.FrameLayoutFix;
+ import me.vkryl.core.StringUtils;
+ import me.vkryl.core.lambda.CancellableRunnable;
++import moe.kirao.mgx.MoexConfig;
++import moe.kirao.mgx.utils.AudioFocusHelper;
+ import tgx.player.OriginalVideoFailures;
+ import tgx.player.SoftwareVideo;
+ import tgx.player.SoftwareVideos;
+@@ -167,6 +169,9 @@ public class VideoPlayerView implements Player.Listener, CallManager.CurrentCall
+ 
+   // Shown again by its controls until another video is set
+   private @Nullable Failure failure;
++  private final AudioFocusHelper videoFocus = new AudioFocusHelper(
++    MoexConfig.AUTO_PAUSE_MEDIA_VIDEO,
++    () -> setPlaying(false));
+ 
+   public VideoPlayerView (Context context, ViewGroup parentView, int addIndex, boolean enableCropping, ErrorHandler onError) {
+     this.context = context;
+@@ -1388,8 +1393,12 @@ public class VideoPlayerView implements Player.Listener, CallManager.CurrentCall
+       this.isPlaying = isPlaying;
+       if (isPlaying) {
+         updateTimes();
++        if (currentItem == null || !currentItem.needMute()) {
++          videoFocus.request();
++        }
+       } else {
+         seekHandler.removeMessages(0);
++        videoFocus.abandon();
+       }
+       if (player != null) {
+         player.setPlayWhenReady(isPlaying);
+diff --git a/app/src/main/java/org/thunderdog/challegram/player/AudioController.java b/app/src/main/java/org/thunderdog/challegram/player/AudioController.java
+--- a/app/src/main/java/org/thunderdog/challegram/player/AudioController.java
++++ b/app/src/main/java/org/thunderdog/challegram/player/AudioController.java
+@@ -37,6 +37,7 @@ import androidx.media3.common.TrackGroup;
+ import androidx.media3.common.Tracks;
+ import androidx.media3.exoplayer.ExoPlayer;
+ import androidx.media3.exoplayer.source.MediaSource;
++import androidx.media3.extractor.metadata.flac.PictureFrame;
+ import androidx.media3.exoplayer.source.ShuffleOrder;
+ import androidx.media3.extractor.metadata.id3.ApicFrame;
+ 
+@@ -63,11 +64,17 @@ import me.vkryl.android.AnimatorUtils;
+ import me.vkryl.android.animator.FactorAnimator;
+ import me.vkryl.core.ArrayUtils;
+ import me.vkryl.core.MathUtils;
++import moe.kirao.mgx.MoexConfig;
++import moe.kirao.mgx.utils.AudioFocusHelper;
+ import tgx.td.Td;
+ 
+ public class AudioController extends BasePlaybackController implements TGAudio.PlayListener, TGPlayerController.TrackListChangeListener, FactorAnimator.Target {
+   private final TdlibManager context;
+ 
++  private final AudioFocusHelper voiceFocus = new AudioFocusHelper(
++    MoexConfig.AUTO_PAUSE_MEDIA_VOICE,
++    () -> TdlibManager.instance().player().playPauseCurrent(false));
++
+   public AudioController (TdlibManager context, TGPlayerController controller) {
+     this.context = context;
+     controller.addTrackChangeListener(this);
+@@ -194,6 +201,7 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+ 
+   @Override
+   protected void finishPlayback (Tdlib tdlib, TdApi.Message message, boolean byUserRequest) {
++    voiceFocus.abandon();
+     switch (playbackMode) {
+       case PLAYBACK_MODE_LEGACY: {
+         Media.instance().stopAudio();
+@@ -258,6 +266,13 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+ 
+   @Override
+   protected void playPause (boolean isPlaying) {
++    if (isPlaying) {
++      if (isPlayingVoice()) {
++        voiceFocus.request();
++      }
++    } else {
++      voiceFocus.abandon();
++    }
+     switch (playbackMode) {
+       case PLAYBACK_MODE_LEGACY: {
+         if (isPlaying) {
+@@ -281,6 +296,11 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+     if (playbackMode == PLAYBACK_MODE_UNSET) {
+       setPlaybackMode(determineBestPlaybackMode(Td.isVoiceNote(message.content)), Td.isAudio(message.content));
+     }
++    if (Td.isVoiceNote(message.content)) {
++      voiceFocus.request();
++    } else {
++      voiceFocus.abandon();
++    }
+     Log.i(Log.TAG_PLAYER, "startPlayback mode:%d byUserRequest:%b, hadObject:%b, previousFileId:%d", playbackMode, byUserRequest, hadObject, previousFileId);
+     switch (playbackMode) {
+       case PLAYBACK_MODE_LEGACY: {
+@@ -770,18 +790,19 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+     Log.d(Log.TAG_PLAYER, "[state] onTimeLineChanged reason:%d", reason);
+   }
+ 
+-  private static ApicFrame findApic (@NonNull Tracks tracks) {
+-    List<Tracks.Group> groups = tracks.getGroups();
+-    for (Tracks.Group group : groups) {
++  private static byte[] findPicture (@NonNull Tracks tracks) {
++    for (Tracks.Group group : tracks.getGroups()) {
+       TrackGroup trackGroup = group.getMediaTrackGroup();
+-      for (int j = 0; j < trackGroup.length; j++) {
+-        Metadata trackMetadata = trackGroup.getFormat(j).metadata;
+-        if (trackMetadata != null) {
+-          int metadataCount = trackMetadata.length();
+-          for (int z = 0; z < metadataCount; z++) {
+-            Metadata.Entry metadata = trackMetadata.get(z);
+-            if (metadata instanceof ApicFrame) {
+-              return (ApicFrame) metadata;
++      for (int i = 0; i < trackGroup.length; i++) {
++        Metadata metadata = trackGroup.getFormat(i).metadata;
++        if (metadata != null) {
++          for (int j = 0; j < metadata.length(); j++) {
++            Metadata.Entry entry = metadata.get(j);
++            if (entry instanceof ApicFrame) { // ID3 (mp3, aac)
++              return ((ApicFrame) entry).pictureData;
++            }
++            if (entry instanceof PictureFrame) { // FLAC, Ogg
++              return ((PictureFrame) entry).pictureData;
+             }
+           }
+         }
+@@ -793,28 +814,17 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+   @Override
+   public void onTracksChanged (@NonNull Tracks trackGroups) {
+     Log.d(Log.TAG_PLAYER, "[state] onTracksChanged");
+-    if (playbackMode != PLAYBACK_MODE_EXOPLAYER_LIST || playIndex == -1) {
+-      return;
+-    }
+-    ApicFrame frame = findApic(trackGroups);
+-    if (frame != null) {
+-      checkApicDelayed();
+-    }
+-  }
+-
+-  private void checkApicDelayed () {
+-    UI.post(() -> {
+-      if (playIndex != -1 && playIndex >= 0 && playIndex < playList.size()) {
+-        TdApi.Message track = playList.get(playIndex);
+-        if (!TGPlayerController.compareTracks(currentApicMessage, track)) {
+-          ApicFrame frame = findApic(exoPlayer.getCurrentTracks());
+-          if (frame != null) {
+-            dispatchApic(tdlib, track, frame);
+-          }
+-        }
+-      }
+-    }, 50);
+-
++    if (playbackMode != PLAYBACK_MODE_EXOPLAYER_LIST
++      || exoPlayer == null || playList == null) return;
++    int windowIndex = exoPlayer.getCurrentMediaItemIndex();
++    if (windowIndex != -1 && inReverseMode())
++      windowIndex = reversePosition(windowIndex, playList.size(), true);
++    if (windowIndex < 0 || windowIndex >= playList.size()) return;
++    TdApi.Message track = playList.get(windowIndex);
++    if (TGPlayerController.compareTracks(currentApicMessage, track)) return;
++    byte[] albumArt = findPicture(trackGroups);
++    if (albumArt != null)
++      dispatchApic(tdlib, track, albumArt);
+   }
+ 
+   @Override
+@@ -1010,10 +1020,10 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+ 
+   private Tdlib currentApicTdlib;
+   private TdApi.Message currentApicMessage;
+-  private ApicFrame currentApic;
++  private byte[] currentApic;
+ 
+   public interface ApicListener {
+-    void onApicLoaded (Tdlib tdlib, TdApi.Message message, ApicFrame apicFrame);
++    void onApicLoaded (Tdlib tdlib, TdApi.Message message, byte[] pictureData);
+   }
+ 
+   private static class ApicTarget {
+@@ -1028,9 +1038,9 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+       this.listeners.add(initialListener);
+     }
+ 
+-    public void dispatchAvailable (ApicFrame frame) {
++    public void dispatchAvailable (byte[] pictureData) {
+       for (ApicListener listener : listeners) {
+-        listener.onApicLoaded(tdlib, message, frame);
++        listener.onApicLoaded(tdlib, message, pictureData);
+       }
+     }
+   }
+@@ -1043,19 +1053,19 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+     currentApicMessage = null;
+   }
+ 
+-  private void dispatchApic (Tdlib tdlib, TdApi.Message message, ApicFrame apicFrame) {
++  private void dispatchApic (Tdlib tdlib, TdApi.Message message, byte[] pictureData) {
+     synchronized (this) {
+       if (TGPlayerController.compareTracks(this.currentApicMessage, message) && currentApic != null) {
+         return;
+       }
+       currentApicTdlib = tdlib;
+       currentApicMessage = message;
+-      currentApic = apicFrame;
++      currentApic = pictureData;
+       if (apicTargets != null) {
+         int i = 0;
+         for (ApicTarget target : apicTargets) {
+           if (target.tdlib == tdlib && TGPlayerController.compareTracks(target.message, message)) {
+-            target.dispatchAvailable(apicFrame);
++            target.dispatchAvailable(pictureData);
+             target.listeners.clear();
+             apicTargets.remove(i);
+             break;
+@@ -1083,10 +1093,9 @@ public class AudioController extends BasePlaybackController implements TGAudio.P
+     }
+   }
+ 
+-  public ApicFrame requestApic (Tdlib tdlib, TdApi.Message message, ApicListener listener) {
++  public byte[] requestApic (Tdlib tdlib, TdApi.Message message, ApicListener listener) {
+     synchronized (this) {
+       if (TGPlayerController.compareTracks(currentApicTdlib, tdlib, currentApicMessage, message)) {
+-        listener.onApicLoaded(tdlib, message, currentApic);
+         return currentApic;
+       }
+       if (apicTargets != null) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/player/RecordAudioVideoController.java b/app/src/main/java/org/thunderdog/challegram/player/RecordAudioVideoController.java
+--- a/app/src/main/java/org/thunderdog/challegram/player/RecordAudioVideoController.java
++++ b/app/src/main/java/org/thunderdog/challegram/player/RecordAudioVideoController.java
+@@ -75,6 +75,7 @@ import java.io.File;
+ import java.lang.ref.Reference;
+ import java.util.ArrayList;
+ import java.util.List;
++import java.util.Objects;
+ import java.util.concurrent.TimeUnit;
+ 
+ import me.vkryl.android.AnimatorUtils;
+@@ -750,7 +751,7 @@ public class RecordAudioVideoController implements
+   private BoolAnimator releaseAnimator = new BoolAnimator(ANIMATOR_RELEASE, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180l);
+   private float releaseFactor;
+ 
+-  private void setReleased (boolean isReleased, boolean animated) {
++  public void setReleased (boolean isReleased, boolean animated) {
+     if (this.isReleased != isReleased) {
+       this.isReleased = isReleased;
+       releaseAnimator.setValue(isReleased, animated);
+@@ -1074,8 +1075,9 @@ public class RecordAudioVideoController implements
+   private long targetChatId;
+   private @Nullable TdApi.MessageTopic targetMessageTopicId;
+   private MessagesController targetController;
++  private boolean lastSelected;
+ 
+-  public boolean startRecording (View view, boolean inRaiseMode) {
++  public boolean startRecording (View view, boolean inRaiseMode, Boolean frontFacing) {
+     if (this.recordMode != RECORD_MODE_NONE) {
+       return false;
+     }
+@@ -1141,7 +1143,8 @@ public class RecordAudioVideoController implements
+       if (ownedCamera == null) {
+         return false;
+       }
+-      prepareVideoRecording();
++      lastSelected = frontFacing;
++      prepareVideoRecording(frontFacing);
+     }
+ 
+     if (sendHelper != null)
+@@ -1290,7 +1293,7 @@ public class RecordAudioVideoController implements
+       ownedCamera.onCleanAfterHide();
+       ownedCamera.releaseCameraLayout();
+ 
+-      setupCamera(false);
++      setupCamera(false, lastSelected);
+       context.releaseCameraOwnership();
+       releasedTrace = Log.generateException();
+       ownedCamera = null;
+@@ -1302,7 +1305,7 @@ public class RecordAudioVideoController implements
+   // Raise to Speak
+ 
+   public boolean enterRaiseRecordMode () {
+-    return startRecording(null, true);
++    return startRecording(null, true, null);
+   }
+ 
+   public boolean leaveRaiseRecordMode () {
+@@ -1527,7 +1530,7 @@ public class RecordAudioVideoController implements
+       resetRoundState();
+       isCameraReady = false;
+ 
+-      prepareVideoRecording();
++      prepareVideoRecording(lastSelected);
+     }
+     setRecordMode(mode, true);
+   }
+@@ -1616,8 +1619,8 @@ public class RecordAudioVideoController implements
+ 
+   // Video record impl
+ 
+-  private void setupCamera (boolean isOwned) {
+-    ownedCamera.getManager().setPreferFrontFacingCamera(!Settings.instance().startRoundWithRear() && isOwned);
++  private void setupCamera (boolean isOwned, boolean frontFace) {
++    ownedCamera.getManager().setPreferFrontFacingCamera(frontFace);
+     ownedCamera.getManager().setMaxResolution(isOwned ? (Settings.instance().needHqRoundVideos() ? MAX_HQ_ROUND_RESOLUTION : MAX_ROUND_RESOLUTION) : 0);
+     ownedCamera.getLegacyManager().setNoPreviewBlur(false);
+     ownedCamera.getLegacyManager().setUseRoundRender(isOwned);
+@@ -1631,7 +1634,7 @@ public class RecordAudioVideoController implements
+   private String roundOutputPath;
+   private TdApi.File roundFile;
+ 
+-  private void prepareVideoRecording () {
++  private void prepareVideoRecording (Boolean selected) {
+     if (!StringUtils.isEmpty(roundKey)) {
+       throw new IllegalStateException();
+     }
+@@ -1647,7 +1650,7 @@ public class RecordAudioVideoController implements
+       }
+     });
+ 
+-    setupCamera(true);
++    setupCamera(true, Objects.requireNonNullElseGet(selected, () -> !Settings.instance().startRoundWithRear()));
+     ownedCamera.setInEarlyInitialization();
+     ownedCamera.setOutputController(context.navigation().getCurrentStackItem());
+     ownedCamera.onPrepareToShow();
+diff --git a/app/src/main/java/org/thunderdog/challegram/player/RoundVideoController.java b/app/src/main/java/org/thunderdog/challegram/player/RoundVideoController.java
+--- a/app/src/main/java/org/thunderdog/challegram/player/RoundVideoController.java
++++ b/app/src/main/java/org/thunderdog/challegram/player/RoundVideoController.java
+@@ -81,6 +81,8 @@ import me.vkryl.android.widget.FrameLayoutFix;
+ import me.vkryl.core.MathUtils;
+ import tgx.player.SoftwareVideos;
+ import tgx.player.VideoDecoders;
++import moe.kirao.mgx.MoexConfig;
++import moe.kirao.mgx.utils.AudioFocusHelper;
+ import tgx.td.Td;
+ 
+ @RequiresApi(Build.VERSION_CODES.JELLY_BEAN)
+@@ -92,6 +94,10 @@ public class RoundVideoController extends BasePlaybackController implements
+   private final BaseActivity context;
+   private final VideoHandler handler;
+ 
++  private final AudioFocusHelper roundFocus = new AudioFocusHelper(
++    MoexConfig.AUTO_PAUSE_MEDIA_ROUND,
++    () -> TdlibManager.instance().player().playPauseCurrent(false));
++
+   public RoundVideoController (BaseActivity context) {
+     this.context = context;
+     this.handler = new VideoHandler(this);
+@@ -109,11 +115,15 @@ public class RoundVideoController extends BasePlaybackController implements
+ 
+   @Override
+   protected void finishPlayback (Tdlib tdlib, TdApi.Message message, boolean byUserRequest) {
++    roundFocus.abandon();
++    isPlaying = false;
++    pausedByRequest = false;
+     closePlayer(MODE_CLOSE);
+   }
+ 
+   @Override
+   protected void startPlayback (Tdlib tdlib, TdApi.Message message, boolean byUserRequest, boolean hadObject, Tdlib previousTdlib, int previousFileId) {
++    roundFocus.request();
+     float currentProgress = 0f;
+ 
+     if (texturePrepared) {
+@@ -989,6 +999,11 @@ public class RoundVideoController extends BasePlaybackController implements
+   protected void playPause (boolean isPlaying) {
+     if (this.isPlaying != isPlaying) {
+       this.isPlaying = isPlaying;
++      if (isPlaying) {
++        roundFocus.request();
++      } else {
++        roundFocus.abandon();
++      }
+       if (this.exoPlayer != null) {
+         this.exoPlayer.setPlayWhenReady(isPlaying);
+       }
+@@ -1442,7 +1457,11 @@ public class RoundVideoController extends BasePlaybackController implements
+   public void onActivityResume () {
+     if (pausedByRequest) {
+       pausedByRequest = false;
+-      playPause(true);
++      if (roundFocus.isOtherAudioActive()) {
++        TdlibManager.instance().player().playPauseCurrent(false);
++      } else {
++        playPause(true);
++      }
+     }
+   }
+ 
+diff --git a/app/src/main/java/org/thunderdog/challegram/player/TGPlayerController.java b/app/src/main/java/org/thunderdog/challegram/player/TGPlayerController.java
+--- a/app/src/main/java/org/thunderdog/challegram/player/TGPlayerController.java
++++ b/app/src/main/java/org/thunderdog/challegram/player/TGPlayerController.java
+@@ -170,6 +170,8 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+   private TdApi.GetInlineQueryResults playlistInlineQuery;
+   private String playlistInlineNextOffset, playlistSearchNextOffset;
+   private long playlistSearchNextFromMessageId;
++  private @Nullable PlayListLoader playlistLoader;
++  private @Nullable PlayListReorderHandler playlistReorderHandler;
+ 
+   private final ProximityManager proximityManager;
+   private final TdlibManager context;
+@@ -388,8 +390,15 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+     return false;
+   }
+ 
++  private boolean isProfileAudioTrack (TdApi.Message track) {
++    return track.id == 0 && track.chatId == playlistChatId;
++  }
++
+   private int canAddToPlayListImpl (Tdlib tdlib, TdApi.Message track, int currentPosition, int existingIndex) {
+     if (this.tdlib == tdlib && this.message != null && playState != STATE_NONE && this.message.content.getConstructor() == track.content.getConstructor()) {
++      if (isProfileAudioTrack(this.message)) {
++        return ADD_MODE_NONE;
++      }
+       if (existingIndex != -1) {
+         if ((playListFlags & PLAYLIST_FLAG_REVERSE) != 0) {
+           return existingIndex != currentPosition && currentPosition - 1 != existingIndex ? ADD_MODE_MOVE : ADD_MODE_NONE;
+@@ -407,6 +416,8 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+   }
+ 
+   public void moveTrack (int fromPosition, int toPosition) {
++    if (fromPosition == toPosition) return;
++
+     synchronized (this) {
+       if (this.message != null && playState != STATE_NONE && Td.isAudio(this.message.content)) {
+         TdApi.Message track = messageList.remove(fromPosition);
+@@ -417,6 +428,31 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+     }
+   }
+ 
++  public void commitTrackMove (@NonNull TdApi.Message track) {
++    synchronized (this) {
++      if (playlistReorderHandler == null || !isProfileAudioTrack(track)) return;
++      int index = indexOfMessage(track);
++      if (index < 0) return;
++      int afterFileId = index > 0 ? TD.getFileId(messageList.get(index - 1)) : 0;
++      int currentFirstFileId = TD.getFileId(messageList.get(0));
++      playlistReorderHandler.onTrackMoved(track, afterFileId, currentFirstFileId);
++    }
++  }
++
++  public void setPlayListReorderHandler (long playListChatId, @Nullable PlayListReorderHandler reorderHandler) {
++    synchronized (this) {
++      if (playlistChatId == playListChatId && this.message != null && isProfileAudioTrack(this.message)) {
++        this.playlistReorderHandler = reorderHandler;
++      }
++    }
++  }
++
++  public boolean isPlaylistReorderable () {
++    synchronized (this) {
++      return playlistReorderHandler != null;
++    }
++  }
++
+   public void removeTrack (TdApi.Message track, boolean byUserRequest) {
+     synchronized (this) {
+       if (this.message != null && playState != STATE_NONE && Td.isAudio(this.message.content) && messageList.size() > 1) {
+@@ -1249,6 +1285,8 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+       this.playlistSearchQuery = null;
+       this.playlistTopicId = null;
+       this.playlistInlineQuery = null;
++      this.playlistLoader = null;
++      this.playlistReorderHandler = null;
+       this.playlistInlineNextOffset = this.playlistSearchNextOffset = null; this.playlistSearchNextFromMessageId = 0;
+       this.removedMessageList.clear();
+       if (playList != null) {
+@@ -1272,6 +1310,8 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+         }
+         playlistInlineNextOffset = playList.inlineNextOffset;
+         playlistInlineQuery = playList.inlineQuery;
++        playlistLoader = playList.loader;
++        playlistReorderHandler = playList.reorderHandler;
+       }
+       if (TD.isScheduled(message)) {
+         messageListStateFlags |= LIST_STATE_LOADED_NEW | LIST_STATE_LOADED_OLD;
+@@ -1461,7 +1501,8 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+ 
+   public boolean canRequestMoreTrackReverse () {
+     synchronized (this) {
+-      if (message != null && playlistChatId != 0 && !messageList.isEmpty() && playState != STATE_NONE) {
++      if (message != null && hasPlaylistSource() && !messageList.isEmpty() &&
++          playState != STATE_NONE) {
+         if ((playListFlags & PLAYLIST_FLAG_REVERSE) != 0) {
+           return (messageListStateFlags & (LIST_STATE_LOADED_OLD | LIST_STATE_LOADING_OLDER)) == 0;
+         } else {
+@@ -1472,8 +1513,13 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+     return false;
+   }
+ 
++  private boolean hasPlaylistSource () {
++    return playlistChatId != 0 || playlistInlineQuery != null || playlistLoader != null;
++  }
++
+   private void ensureStackAvailability (int forceReason) {
+-    if (message == null || (playlistChatId == 0 && playlistInlineQuery == null) || messageList.isEmpty() || playState == STATE_NONE) {
++    if (message == null || !hasPlaylistSource() || messageList.isEmpty() ||
++        playState == STATE_NONE) {
+       return;
+     }
+     int i = indexOfCurrentMessage();
+@@ -1496,6 +1542,39 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+       return;
+     }
+ 
++    final int contextId = messageListContextId;
++    final boolean reverse = (playListFlags & PLAYLIST_FLAG_REVERSE) != 0;
++    final boolean forceOlder = forceReason == FORCE_REASON_OLDER;
++    final boolean forceNewer = forceReason == FORCE_REASON_NEWER;
++    allowOlder = (allowOlder || forceOlder) &&
++      (messageListStateFlags & (LIST_STATE_LOADED_OLD | LIST_STATE_LOADING_OLDER)) == 0;
++    if (allowOlder) {
++      allowOlder = (reverse && !forceNewer) || forceOlder;
++    }
++    allowNewer = (allowNewer || forceNewer) &&
++      (messageListStateFlags & (LIST_STATE_LOADED_NEW | LIST_STATE_LOADING_NEWER)) == 0;
++    if (allowNewer) {
++      allowNewer = (!reverse && !forceOlder) || forceNewer;
++    }
++
++    final PlayListLoader loader = playlistLoader;
++    if (loader != null) {
++      final int loadedCount = messageList.size();
++      if (allowNewer) {
++        messageListStateFlags |= LIST_STATE_LOADING_NEWER;
++        loader.loadMoreTracks(true, loadedCount, (tracks, endReached) ->
++          addMessages(contextId, tracks, true, endReached)
++        );
++      }
++      if (allowOlder) {
++        messageListStateFlags |= LIST_STATE_LOADING_OLDER;
++        loader.loadMoreTracks(false, loadedCount, (tracks, endReached) ->
++          addMessages(contextId, tracks, false, endReached)
++        );
++      }
++      return;
++    }
++
+     // final TdApi.Message oldestMessage = messageList.get(0);
+     final Tdlib tdlib = this.tdlib;
+     final long chatId = playlistChatId;
+@@ -1515,19 +1594,9 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+ 
+     final @TdApi.MessageContent.Constructors int contentType = message.content.getConstructor();
+ 
+-    final int contextId = messageListContextId;
+-    final boolean reverse = (playListFlags & PLAYLIST_FLAG_REVERSE) != 0;
+-    final boolean forceOlder = forceReason == FORCE_REASON_OLDER;
+-    final boolean forceNewer = forceReason == FORCE_REASON_NEWER;
+-    allowOlder = (allowOlder || forceOlder) && minMessageId != 0 && (messageListStateFlags & LIST_STATE_LOADED_OLD) == 0 && (messageListStateFlags & LIST_STATE_LOADING_OLDER) == 0;
+-    if (allowOlder) {
+-      allowOlder = (reverse && !forceNewer) || forceOlder;
+-    }
++    allowOlder = allowOlder && minMessageId != 0;
+     boolean hasNewer = maxMessageId != 0 || (playlistInlineQuery != null && !StringUtils.isEmpty(playlistInlineNextOffset));
+-    allowNewer = (allowNewer || forceNewer) && hasNewer && (messageListStateFlags & LIST_STATE_LOADED_NEW) == 0 && (messageListStateFlags & LIST_STATE_LOADING_NEWER) == 0;
+-    if (allowNewer) {
+-      allowNewer = (!reverse && !forceOlder) || forceNewer;
+-    }
++    allowNewer = allowNewer && hasNewer;
+     int totalCount = 0;
+     if (allowOlder) {
+       totalCount++;
+@@ -1601,8 +1670,12 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+   }
+ 
+   private void addMessages (int contextId, @Nullable List<TdApi.Message> messages, boolean areNew) {
++    addMessages(contextId, messages, areNew, false);
++  }
++
++  private void addMessages (int contextId, @Nullable List<TdApi.Message> messages, boolean areNew, boolean reachedEnd) {
+     if (Looper.myLooper() != Looper.getMainLooper()) {
+-      handler.sendMessage(Message.obtain(handler, ACTION_ADD_MESSAGES, contextId, areNew ? 1 : 0, messages));
++      handler.sendMessage(Message.obtain(handler, ACTION_ADD_MESSAGES, contextId, areNew ? 1 : 0, new Object[] {messages, reachedEnd}));
+       return;
+     }
+     synchronized (this) {
+@@ -1614,7 +1687,7 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+       } else {
+         messageListStateFlags &= ~LIST_STATE_LOADING_OLDER;
+       }
+-      boolean endReached = messages == null || messages.isEmpty();
++      boolean endReached = reachedEnd || messages == null || messages.isEmpty();
+       if (playlistInlineQuery != null) {
+         endReached = endReached || StringUtils.isEmpty(playlistInlineNextOffset);
+       }
+@@ -1646,7 +1719,7 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+       return;
+     }
+     synchronized (this) {
+-      if (this.tdlib == tdlib && this.message != null && this.message.chatId == message.chatId &&
++      if (this.tdlib == tdlib && this.message != null && this.playlistLoader == null && this.message.chatId == message.chatId &&
+         message.chatId != 0 &&
+         this.message.content.getConstructor() == message.content.getConstructor() &&
+         TD.isScheduled(this.message) == TD.isScheduled(message) &&
+@@ -1841,7 +1914,10 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+         break;
+       }
+       case ACTION_ADD_MESSAGES: {
+-        addMessages(msg.arg1, (List<TdApi.Message>) msg.obj, msg.arg2 == 1);
++        Object[] data = (Object[]) msg.obj;
++        addMessages(msg.arg1, (List<TdApi.Message>) data[0], msg.arg2 == 1, (boolean) data[1]);
++        data[0] = null;
++        data[1] = null;
+         break;
+       }
+       case ACTION_SKIP: {
+@@ -1946,6 +2022,8 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+ 
+     private TdApi.GetInlineQueryResults inlineQuery;
+     private String inlineNextOffset;
++    private @Nullable PlayListLoader loader;
++    private @Nullable PlayListReorderHandler reorderHandler;
+ 
+     /**
+      * @param messages messages list in the ascending order from older to newer messages
+@@ -1988,6 +2066,24 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+       return this;
+     }
+ 
++    /**
++     * Provide a loader for playlist sources that don't paginate through chat
++     * history or inline queries (e.g. profile audios).
++     */
++    public PlayList setLoader (@Nullable PlayListLoader loader) {
++      this.loader = loader;
++      return this;
++    }
++
++    /**
++     * Handler invoked when the user reorders tracks within this playlist;
++     * pass null to disable reordering.
++     */
++    public PlayList setReorderHandler (@Nullable PlayListReorderHandler reorderHandler) {
++      this.reorderHandler = reorderHandler;
++      return this;
++    }
++
+     /**
+      * Set list of messages that we removed and can be re-added to the list.
+      * */
+@@ -2054,6 +2150,28 @@ public class TGPlayerController implements GlobalMessageListener, ProximityManag
+     boolean wouldReusePlayList (TdApi.Message fromMessage, boolean isReverse, boolean hasAltered, List<TdApi.Message> trackList, long playListChatId);
+   }
+ 
++  public interface PlayListLoader {
++    /**
++     * Implementations MUST invoke {@code callback.onTracksLoaded} exactly once for each invocation,
++     * including on failure (use {@code onTracksLoaded(null, true)} to signal "no more tracks").
++     * Failing to call back leaves the playlist permanently in a loading state.
++     */
++    void loadMoreTracks (boolean areNew, int loadedCount,
++                         @NonNull PlayListLoadCallback callback);
++  }
++
++  public interface PlayListLoadCallback {
++    /**
++     * @param tracks new tracks to append (may be null/empty to signal end without adding anything)
++     * @param endReached true if no further pages will be available from the loader in this direction
++     */
++    void onTracksLoaded (@Nullable List<TdApi.Message> tracks, boolean endReached);
++  }
++
++  public interface PlayListReorderHandler {
++    void onTrackMoved (@NonNull TdApi.Message track, int afterFileId, int currentFirstFileId);
++  }
++
+   // Raise to speak
+ 
+   @Override

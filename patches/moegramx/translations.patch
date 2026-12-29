@@ -1,0 +1,1162 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Bring in MoeGramX translations and resource IDs
+
+Port the changes from moeCrafters/moeGramX to Telegram X FOSS 1840.
+Retain the client branding, launcher assets and privacy policy of the base build.
+
+Upstream-base: 65d87dec04e77f9fe7307e9e7c3bb37c5cbb9364
+Upstream-commit: adcc1d8b4dc25e80d64799dc83b304f2d749cac6
+Upstream-authors: Kira Roubin, immat0x1, Vladislav Opolev
+Assisted-by: gpt-6.3 astra medium
+---
+diff --git a/app/src/main/res/values-b+zh+Hans/moex_strings.xml b/app/src/main/res/values-b+zh+Hans/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-b+zh+Hans/moex_strings.xml
+@@ -0,0 +1,83 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">KaifogramX 选项</string>
++  <string name="GeneralMoexSettings">通用</string>
++  <string name="InterfaceMoexSettings">界面</string>
++  <string name="ChatsMoexSettings">聊天</string>
++  <string name="MoexCategories">类别</string>
++  <string name="MoexHideButtons">消息界面</string>
++  <string name="DisableCommandsButton">命令</string>
++  <string name="DisableCameraButton">相机</string>
++  <string name="DisableRecordButton">媒体</string>
++  <string name="MoexStickersCount">贴纸</string>
++  <string name="DisableStickerTimestamp">隐藏贴纸发送时间</string>
++  <string name="DrawerOptions">界面选项</string>
++  <string name="hidePhoneNumber">隐藏我的电话号码</string>
++  <string name="ExperimentalOptions">实验性选项</string>
++  <string name="PhoneHidden">号码已隐藏</string>
++  <string name="showIdProfile">在个人资料页显示用户 ID</string>
++  <string name="DisableSendAsButton">频道</string>
++  <string name="HideCameraButtonInfo">隐藏相机按钮依旧会将相机按钮添加到附件菜单底部。</string>
++  <string name="hideMessagesBadge">隐藏未读消息数</string>
++  <string name="changeSizeLimit">发送图片分辨率</string>
++  <string name="changeSizeLimitInfo">更改发送图片的最大分辨率</string>
++  <string name="SizeLimitDesc">此功能不稳定，可能会导致一些错误。如果您看到任何有关已发送图片的显示bug，请修改为 **1280px** 并在存储设置中清除缓存。</string>
++  <string name="CopiedPhoto">图片已复制至剪切板</string>
++  <string name="CopyPhoto">复制图片</string>
++  <string name="Repeat">复读</string>
++  <string name="changeHeaderText">自定义标题</string>
++  <string name="RememberOptions">记住发送时选项</string>
++  <string name="RememberOptionsInfo">记住先前选择的发送时选项，将其作为默认选项</string>
++  <string name="SquareAvatar">方形头像</string>
++  <string name="MoexBlurDrawer">模糊头像</string>
++  <string name="MoexChatsHeader">聊天列表</string>
++  <string name="TypingInstead">改变选择贴纸时的输入状态</string>
++  <string name="TypingInsteadInfo" formatted="true">这将会贴纸的输入状态改为 **输入中** 而不是 **选择贴纸中**</string>
++  <string name="DisableReactions">隐藏回应</string>
++  <string name="HideMessagePanelButtons">隐藏信息面板按钮</string>
++  <string name="ProfileOptions">个人资料</string>
++  <string name="ActivityOptions">活动</string>
++  <string name="HideBottomBar">隐藏底栏</string>
++  <string name="MsgDetails">详情</string>
++  <string name="Date">日期</string>
++  <string name="SetId">作者</string>
++  <string name="FilePath">路径</string>
++  <string name="FileSize">大小</string>
++  <string name="SenderId">发送者</string>
++  <string name="MimeType">媒体类型</string>
++  <string name="FileRes">分辨率</string>
++  <string name="FilePerformer">艺术家</string>
++  <string name="FileSongName">歌曲名称</string>
++  <string name="Document">文件</string>
++  <string name="Chat">聊天</string>
++  <string name="Bitrate">比特率</string>
++  <string name="StoryId">总计</string>
++  <string name="Edited">编辑</string>
++  <string name="MoexDarkenDrawer">暗化头像</string>
++  <string name="SilentMessage">发送无声消息</string>
++  <string name="ProfileNote">备注</string>
++  <string name="Edit">编辑</string>
++  <string name="ProfileNoteHint">备注仅对您可见。</string>
++  <string name="SelectRoundVideos">环形视频中的相机方向</string>
++  <string name="frontCamera">前置</string>
++  <string name="RearCamera">后置</string>
++  <string name="Ask">询问</string>
++  <string name="Platform">平台</string>
++  <string name="AudioPinned">音频已添加到个人资料</string>
++  <string name="AudioAlreadyPinned">音频已置顶到个人资料</string>
++  <string name="RemoveProfileAudioConfirm">是否从你的个人资料音频中移除 %1$s？</string>
++  <string name="AudioUnpinned">音频已从个人资料中移除</string>
++  <string name="ProxyDisableOnVpn">系统 VPN 开启时禁用</string>
++  <string name="ProxyDisableOnVpnHint">连接系统 VPN 时，让 VPN 处理 Telegram 流量，不使用内置代理。系统 VPN 断开时，自动恢复内置代理。</string>
++  <string name="AutoPauseMedia">暂停系统媒体播放</string>
++  <string name="AutoPauseMediaHint">在 KaifogramX 中播放语音消息、视频消息或视频时，暂停音乐或其他应用播放的音频。</string>
++  <string name="AutoPauseMediaResume">结束后恢复播放</string>
++  <string name="ProxyAlertType">代理类型</string>
++  <string name="ProxyAlertStatus">状态</string>
++  <string name="ProxyAlertCheck">检查</string>
++  <string name="moex_birthdayBarSubtitle">今天生日</string>
++  <string name="moex_birthdaysTodayTitle">%1$d 今天生日</string>
++  <string name="AddToProfile">添加到个人资料</string>
++  <string name="RemoveFromProfile">从个人资料中移除</string>
++  <string name="ProfileChannel">个人资料频道</string>
++</resources>
+diff --git a/app/src/main/res/values-b+zh+Hant/moex_strings.xml b/app/src/main/res/values-b+zh+Hant/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-b+zh+Hant/moex_strings.xml
+@@ -0,0 +1,137 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">KaifogramX 選項</string>
++  <string name="GeneralMoexSettings">一般設定</string>
++  <string name="InterfaceMoexSettings">介面</string>
++  <string name="ChatsMoexSettings">聊天</string>
++  <string name="MoexCategories">分類</string>
++  <string name="MoexHideButtons">訊息面板</string>
++  <string name="DisableCommandsButton">指令</string>
++  <string name="DisableCameraButton">相機</string>
++  <string name="DisableRecordButton">媒體</string>
++  <string name="MoexStickersCount">貼圖</string>
++  <string name="DisableStickerTimestamp">隱藏貼圖傳送時間</string>
++  <string name="DrawerOptions">側邊欄外觀</string>
++  <string name="hidePhoneNumber">隱藏手機號碼</string>
++  <string name="ExperimentalOptions">實驗性選項</string>
++  <string name="PhoneHidden">已隱藏手機號碼</string>
++  <string name="showIdProfile">在個人資料中顯示使用者識別碼</string>
++  <string name="DisableSendAsButton">頻道</string>
++  <string name="HideCameraButtonInfo">隱藏相機按鈕選項同時會在附件功能表底部新增一個相機按鈕</string>
++  <string name="hideMessagesBadge">隱藏未讀訊息徽章</string>
++  <string name="changeSizeLimit">相片解析度</string>
++  <string name="changeSizeLimitInfo">變更傳送相片的解析度</string>
++  <string name="SizeLimitDesc">此功能尚不穩定，可能會導致輕微的介面錯誤。若您在傳送相片時遇到畫面異常，請切換至 **1280px** 並透過儲存空間設定清除快取。</string>
++  <string name="CopiedPhoto">相片已複製至剪貼簿</string>
++  <string name="CopyPhoto">複製相片</string>
++  <string name="Repeat">再次傳送</string>
++  <string name="changeHeaderText">標題文字</string>
++  <string name="RememberOptions">記住傳送選項</string>
++  <string name="RememberOptionsInfo">記住上次選擇的傳送選項並將其設為預設值</string>
++  <string name="SquareAvatar">方形頭像邊角</string>
++  <string name="MoexBlurDrawer">模糊頭像</string>
++  <string name="MoexChatsHeader">聊天清單</string>
++  <string name="TypingInstead">傳送「正在選擇貼圖」狀態</string>
++  <string name="TypingInsteadInfo" formatted="true">這將會傳送 **「正在輸入」** 狀態，而非 **「正在選擇」** 貼圖</string>
++  <string name="DisableReactions">隱藏表情符號</string>
++  <string name="HideMessagePanelButtons">隱藏訊息面板按鈕</string>
++  <string name="ProfileOptions">個人資料</string>
++  <string name="ActivityOptions">活動</string>
++  <string name="HideBottomBar">隱藏底部列</string>
++  <string name="MsgDetails">詳細資訊</string>
++  <string name="Date">日期</string>
++  <string name="SetId">作者</string>
++  <string name="FilePath">路徑</string>
++  <string name="FileSize">大小</string>
++  <string name="SenderId">傳送者</string>
++  <string name="MimeType">Mime 類型</string>
++  <string name="FileRes">解析度</string>
++  <string name="FilePerformer">演出者</string>
++  <string name="FileSongName">歌曲名稱</string>
++  <string name="Document">文件</string>
++  <string name="Chat">聊天室</string>
++  <string name="Bitrate">位元率</string>
++  <string name="StoryId">數量</string>
++  <string name="Edited">已編輯</string>
++  <string name="MoexDarkenDrawer">調暗頭像</string>
++  <string name="SilentMessage">傳送無聲訊息</string>
++  <string name="ProfileNote">備註</string>
++  <string name="Edit">編輯</string>
++  <string name="ProfileNoteHint">備註僅您自己可見。</string>
++  <string name="SelectRoundVideos">圓形影片訊息所用相機</string>
++  <string name="frontCamera">前置鏡頭</string>
++  <string name="RearCamera">後置鏡頭</string>
++  <string name="Ask">每次詢問</string>
++  <string name="Platform">平台</string>
++  <string name="AudioPinned">音訊已新增至個人檔案</string>
++  <string name="AudioAlreadyPinned">音訊已釘選至個人檔案</string>
++  <string name="RemoveProfileAudioConfirm">要從您的個人檔案音訊中移除 %1$s 嗎？</string>
++  <string name="AudioUnpinned">已從個人檔案移除音訊</string>
++  <string name="ProxyDisableOnVpn">系統 VPN 啟用時停用</string>
++  <string name="ProxyDisableOnVpnHint">當系統 VPN 連線時，將 Telegram 流量改經由 VPN 路由而非代理伺服器。一旦 VPN 中斷連線，將自動恢復使用代理伺服器。</string>
++  <string name="AutoPauseMedia">暫停系統媒體播放</string>
++  <string name="AutoPauseMediaHint">在 KaifogramX 播放語音訊息、圓形影片或一般影片時，暫停其他應用程式的音樂或音訊。</string>
++  <string name="AutoPauseMediaResume">播放結束後恢復</string>
++  <string name="ProxyAlertType">代理伺服器類型</string>
++  <string name="ProxyAlertStatus">狀態</string>
++  <string name="ProxyAlertCheck">檢查</string>
++  <string name="moex_birthdayBarSubtitle">今天過生日</string>
++  <string name="moex_birthdaysTodayTitle">今天有 %1$d 人過生日</string>
++  <string name="StickerShape">形狀</string>
++  <string name="StickerShapeRounded">圓角</string>
++  <string name="StickerShapeBubble">訊息氣泡</string>
++  <string name="StickerTimePosition">時間位置</string>
++  <string name="StickerTimeBelow">貼圖下方</string>
++  <string name="StickerTimeBeside">貼圖旁邊</string>
++  <string name="StickerTimeBubblesOnly">時間位置與隱藏僅適用於氣泡聊天樣式。</string>
++  <string name="StickerPreviewMessage">我能吃玻璃，而且不會受傷。</string>
++  <string name="DrawerItems">側邊選單項目</string>
++  <string name="DrawerSettingsLocked">設定一律保留在側邊選單中</string>
++  <string name="AllowTestDcLogin">允許登入測試伺服器</string>
++  <string name="AllowTestDcLoginInfo" formatted="true">長按側邊選單中的 **新增帳號** 即可登入 Telegram 測試伺服器。</string>
++  <string name="SendCrashReports">傳送當機報告</string>
++  <string name="SendCrashReportsInfo">當 KaifogramX 當機時傳送匿名報告，讓問題更快修正，應用程式也更穩定。報告僅包含錯誤、應用程式版本與裝置型號等技術細節，絕不包含您的訊息、聯絡人或帳號資料，也不含任何分析資料。</string>
++  <string name="ChannelBottomBar">頻道底部列</string>
++  <string name="ChannelBottomBarInfo">選擇顯示在頻道底部的動作。若無法使用，則會改為顯示「討論」、「直接訊息」或「靜音」。</string>
++  <string name="CollapseBottomBarOnScroll">捲動時收合</string>
++  <string name="StaticBottomBar">固定列</string>
++  <string name="PhotoSentFrom">相片傳送自 %1$s</string>
++  <string name="AddToProfile">新增至個人檔案</string>
++  <string name="RemoveFromProfile">從個人檔案移除</string>
++  <string name="ProfileChannel">個人檔案頻道</string>
++  <string name="HeaderAvatar">顯示帳號頭像取代選單按鈕</string>
++  <string name="BotTokenLogin">使用機器人權杖登入</string>
++  <string name="BotToken">機器人權杖</string>
++  <string name="BotTokenLoginHint">請輸入您從 @BotFather 取得的權杖。</string>
++  <string name="BotNoChats">機器人沒有聊天清單\n\nTelegram 不允許機器人保留訊息記錄。請搜尋使用者名稱以開啟聊天。新訊息會保留到應用程式重新啟動為止。</string>
++  <string name="BotSharedMediaUnavailable">機器人帳號無法使用共用媒體瀏覽功能。</string>
++  <string name="KeepAliveService">背景連線</string>
++  <string name="KeepAliveServiceTitle">為聊天撒上萌力～</string>
++  <string name="KeepAliveServiceText">等待新訊息</string>
++  <string name="KeepAliveServiceInfo">在應用程式關閉時仍與 Telegram 保持連線，讓新訊息即使推送通知延遲或遭封鎖也能送達。啟用時 Android 會顯示持續通知，且可能增加耗電量。</string>
++  <string name="KeepAliveServiceTurnOn">開啟背景連線</string>
++  <string name="NotificationsGuideKeepAlive">此版本的 KaifogramX 無法在此裝置上接收推送通知，因此只有開啟應用程式時才會收到新訊息。開啟 **背景連線**，即可在應用程式關閉時仍與 Telegram 保持連線。</string>
++  <string name="Passkeys">通行密鑰</string>
++  <string name="PasskeysRetry">無法載入。輕觸以重試</string>
++  <string name="PasskeyInfo">您的通行密鑰會安全儲存在密碼管理工具中，讓您使用臉部、指紋或螢幕鎖定登入。</string>
++  <string name="PasskeyUnknown">通行密鑰</string>
++  <string name="PasskeyLimitReached">您已新增通行密鑰數量上限。請刪除一個後再新增。</string>
++  <string name="PasskeyCreatedOn">建立於 %s</string>
++  <string name="PasskeyLastUsedOn">上次使用於 %s</string>
++  <string name="PasskeyDeleteTitle">刪除通行密鑰</string>
++  <string name="PasskeyDeleteText">刪除後，此通行密鑰將無法用於登入。\n\n別忘了也從密碼管理工具中移除它。</string>
++  <string name="PasskeyAdded">通行密鑰已新增</string>
++  <string name="PasskeyExists">您的密碼管理工具中已有此帳號的通行密鑰</string>
++  <string name="PasskeyInvalidResponse">無法讀取通行密鑰資料</string>
++  <string name="login_PasskeyHint">請輸入您的電話號碼，或[使用通行密鑰登入](%1$s)</string>
++  <string name="PasskeyUnsupportedTitle">沒有相容的密碼管理工具</string>
++  <string name="PasskeyUnsupportedInfo">部分密碼管理工具（例如 Google 密碼管理工具）只信任官方 Telegram 應用程式。請安裝沒有此限制的工具，例如 [Bitwarden](https://github.com/bitwarden/android)，並在裝置的密碼設定中啟用它。</string>
++  <string name="NoOtherTelegramApp">未安裝其他 Telegram 應用程式</string>
++  <string name="DownloadsActive">下載中</string>
++  <string name="RecentlyDownloaded">最近下載</string>
++  <string name="PauseAll">全部暫停</string>
++  <string name="ResumeAll">全部繼續</string>
++  <string name="RemoveFromDownloads">從下載中移除</string>
++  <string name="ClearDownloadsList">清除下載清單</string>
++  <string name="ScanQRFullSubtitleLink">掃描 QR 碼以登入或開啟連結。</string>
++</resources>
+diff --git a/app/src/main/res/values-de/moex_strings.xml b/app/src/main/res/values-de/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-de/moex_strings.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="ChatsMoexSettings">Chats</string>
++</resources>
+diff --git a/app/src/main/res/values-es/moex_strings.xml b/app/src/main/res/values-es/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-es/moex_strings.xml
+@@ -0,0 +1,137 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">Opciones de KaifogramX</string>
++  <string name="GeneralMoexSettings">General</string>
++  <string name="InterfaceMoexSettings">Interfaz</string>
++  <string name="ChatsMoexSettings">Chats</string>
++  <string name="MoexCategories">Categorías</string>
++  <string name="MoexHideButtons">Panel de mensajes</string>
++  <string name="DisableCommandsButton">Ocultar botón de comandos</string>
++  <string name="DisableCameraButton">Ocultar botón de cámara</string>
++  <string name="DisableRecordButton">Ocultar botón de grabación</string>
++  <string name="MoexStickersCount">Stickers</string>
++  <string name="DisableStickerTimestamp">Ocultar hora en stickers</string>
++  <string name="DrawerOptions">Opciones del cajón</string>
++  <string name="hidePhoneNumber">Ocultar número de teléfono</string>
++  <string name="ExperimentalOptions">Opciones experimentales</string>
++  <string name="PhoneHidden">Número oculto</string>
++  <string name="showIdProfile">Mostrar ID de usuario en perfiles</string>
++  <string name="DisableSendAsButton">Ocultar botón \"Enviar como canal\"</string>
++  <string name="HideCameraButtonInfo">Esta opción mueve el botón de la cámara del panel de mensajes al menú adjuntar</string>
++  <string name="hideMessagesBadge">Ocultar icono de mensajes no leídos</string>
++  <string name="changeSizeLimit">Resolución de fotos</string>
++  <string name="changeSizeLimitInfo">Cambiar la resolución de las fotos enviadas</string>
++  <string name="SizeLimitDesc">Esta función es inestable y puede causar un poco de errores menores de la interfaz. Cambia a **1280px** y limpia la caché a través de los ajustes de almacenamiento si ves algún error visual con las fotos enviadas.</string>
++  <string name="CopiedPhoto">La foto ha sido copiada al portapapeles</string>
++  <string name="CopyPhoto">Copiar foto</string>
++  <string name="Repeat">Repetir</string>
++  <string name="changeHeaderText">Texto de cabecera</string>
++  <string name="RememberOptions">Recordar opciones de envío</string>
++  <string name="RememberOptionsInfo">Recordar la opción de envío previamente seleccionada y establecerla por defecto</string>
++  <string name="SquareAvatar">Esquinas cuadradas en avatar</string>
++  <string name="MoexBlurDrawer">Desenfocar avatar</string>
++  <string name="MoexChatsHeader">Lista de chats</string>
++  <string name="TypingInstead">Enviar estado de \"Eligiendo sticker\"</string>
++  <string name="TypingInsteadInfo" formatted="true">Esto enviará un estado de **escribiendo** en lugar de **eligiendo* sticker</string>
++  <string name="DisableReactions">Ocultar reacciones</string>
++  <string name="HideMessagePanelButtons">Ocultar botones del panel de mensajes</string>
++  <string name="ProfileOptions">Perfil</string>
++  <string name="ActivityOptions">Actividad</string>
++  <string name="HideBottomBar">Ocultar barra inferior</string>
++  <string name="MsgDetails">Detalles</string>
++  <string name="Date">Fecha</string>
++  <string name="SetId">Autor</string>
++  <string name="FilePath">Ruta</string>
++  <string name="FileSize">Tamaño</string>
++  <string name="SenderId">Remitente</string>
++  <string name="MimeType">Mime</string>
++  <string name="FileRes">Resolución</string>
++  <string name="FilePerformer">Intérprete</string>
++  <string name="FileSongName">Nombre de la cancion</string>
++  <string name="Document">Documento</string>
++  <string name="Chat">Chat</string>
++  <string name="Bitrate">Tasa de bits</string>
++  <string name="StoryId">Contador</string>
++  <string name="Edited">Editado</string>
++  <string name="MoexDarkenDrawer">Avatar oscuro</string>
++  <string name="StickerShape">Forma</string>
++  <string name="StickerShapeRounded">Redondeado</string>
++  <string name="StickerShapeBubble">Burbuja de mensaje</string>
++  <string name="StickerTimePosition">Posición de la hora</string>
++  <string name="StickerTimeBelow">Debajo del sticker</string>
++  <string name="StickerTimeBeside">Al lado del sticker</string>
++  <string name="StickerTimeBubblesOnly">La posición de la hora y ocultarla sólo se aplican al estilo de burbujas del chat.</string>
++  <string name="StickerPreviewMessage">Puedo comer vidrio y no me duele.</string>
++  <string name="DrawerItems">Elementos del menú lateral</string>
++  <string name="DrawerSettingsLocked">Los ajustes siempre permanecen en el menú lateral</string>
++  <string name="AllowTestDcLogin">Permitir inicio de sesión al DC de prueba</string>
++  <string name="AllowTestDcLoginInfo" formatted="true">Mantén presionado en **Agregar cuenta** en el menú lateral para iniciar sesión en el servidor de pruebas de Telegram.</string>
++  <string name="SendCrashReports">Enviar informes de errores</string>
++  <string name="SendCrashReportsInfo">Envía un informe anónimo cuando KaifogramX falla, para que los problemas se corrijan antes y la aplicación sea más estable. Los informes solo incluyen detalles técnicos, como el error, la versión de la aplicación y el modelo del dispositivo. Nunca incluyen tus mensajes, contactos ni datos de tu cuenta, ni contienen datos de análisis.</string>
++  <string name="ChannelBottomBar">Barra inferior del canal</string>
++  <string name="ChannelBottomBarInfo">Elige la acción que se muestra en la parte inferior de los canales. Si no está disponible, en su lugar se mostrará Discusión, Mensajes directos o Silenciar.</string>
++  <string name="CollapseBottomBarOnScroll">Colapsar al desplazarse</string>
++  <string name="StaticBottomBar">Barra estática</string>
++  <string name="SilentMessage">Enviar mensajes en silencio</string>
++  <string name="ProfileNote">Nota</string>
++  <string name="Edit">Editar</string>
++  <string name="ProfileNoteHint">Las notas sólo son visibles para ti.</string>
++  <string name="SelectRoundVideos">Cámara en videomensajes</string>
++  <string name="frontCamera">Frontal</string>
++  <string name="RearCamera">Trasera</string>
++  <string name="Ask">Preguntar</string>
++  <string name="Platform">Plataforma</string>
++  <string name="PhotoSentFrom">Foto enviada desde %1$s</string>
++  <string name="AddToProfile">Añadir al perfil</string>
++  <string name="AudioPinned">Audio añadido al perfil</string>
++  <string name="AudioAlreadyPinned">El audio ya está fijado en el perfil</string>
++  <string name="RemoveFromProfile">Quitar del perfil</string>
++  <string name="RemoveProfileAudioConfirm">¿Eliminar %1$s de tu perfil de audio?</string>
++  <string name="AudioUnpinned">Audio quitado del perfil</string>
++  <string name="ProxyDisableOnVpn">Desactivar mientras el sistema VPN está activo</string>
++  <string name="ProxyDisableOnVpnHint">Cuando un sistema VPN está conectado, enrutar el tráfico de Telegram a través de él en lugar del proxy. El proxy se restaura automáticamente una vez que se desconecta la VPN.</string>
++  <string name="AutoPauseMedia">Pausar multimedia del sistema</string>
++  <string name="AutoPauseMediaHint">Pausar brevemente música u otro audio de otras apps mientras se reproduce un mensaje de voz, video redondo o video en KaifogramX.</string>
++  <string name="AutoPauseMediaResume">Reanudar después de la reproducción</string>
++  <string name="ProxyAlertType">Tipo de proxy</string>
++  <string name="ProxyAlertStatus">Estado</string>
++  <string name="ProxyAlertCheck">comprobar</string>
++  <string name="moex_birthdayBarSubtitle">Cumpleaños hoy</string>
++  <string name="moex_birthdaysTodayTitle">%1$d cumpleaños hoy</string>
++  <string name="ProfileChannel">Canal del perfil</string>
++  <string name="HeaderAvatar">Mostrar avatar de cuenta en lugar del botón de menú</string>
++  <string name="BotTokenLogin">Iniciar sesión con token de bot</string>
++  <string name="BotToken">Token de bot</string>
++  <string name="BotTokenLoginHint">Introduce el token que obtuviste de @BotFather.</string>
++  <string name="BotNoChats">No hay lista de chats para bots\n\nTelegram no permite que los bots guarden el historial de mensajes. Busca por nombre de usuario para abrir un chat. Los mensajes nuevos se conservan hasta que se reinicia la aplicación.</string>
++  <string name="BotSharedMediaUnavailable">La navegación por multimedia compartida no está disponible para cuentas de bots.</string>
++  <string name="KeepAliveService">Conexión en segundo plano</string>
++  <string name="KeepAliveServiceTitle">Agregando un toque de moe a los chats ~</string>
++  <string name="KeepAliveServiceText">Esperando nuevos mensajes</string>
++  <string name="KeepAliveServiceInfo">Mantiene una conexión a Telegram mientras la app está cerrada, por lo que llegan nuevos mensajes incluso cuando las notificaciones push se retrasan o bloquean. Android muestra una notificación continua mientras está encendido, y el uso de la batería puede aumentar.</string>
++  <string name="KeepAliveServiceTurnOn">Activar conexión en segundo plano</string>
++  <string name="NotificationsGuideKeepAlive">Esta versión de KaifogramX no puede recibir notificaciones push en este dispositivo, así que los nuevos mensajes sólo llegan mientras la app está abierta. Activa **Conexión en segundo plano** para mantenerte conectado a Telegram mientras la app está cerrada.</string>
++  <string name="Passkeys">Llaves de acceso</string>
++  <string name="PasskeysRetry">No se pudo cargar. Toca para reintentar</string>
++  <string name="PasskeyInfo">Su llave de acceso se almacena de forma segura en su gestor de contraseñas, y le permite iniciar sesión con su cara, huella digital o bloqueo de pantalla.</string>
++  <string name="PasskeyUnknown">Llave de acceso</string>
++  <string name="PasskeyLimitReached">Has añadido el número máximo de llaves de acceso. Elimina una para añadir otra.</string>
++  <string name="PasskeyCreatedOn">Creado %s</string>
++  <string name="PasskeyLastUsedOn">Último uso %s</string>
++  <string name="PasskeyDeleteTitle">Eliminar llave de acceso</string>
++  <string name="PasskeyDeleteText">Una vez eliminada, esta llave de acceso no podrá utilizar para iniciar sesión.\n\nNo olvides eliminarla de tu gestor de contraseñas también.</string>
++  <string name="PasskeyAdded">Llave de acceso añadida</string>
++  <string name="PasskeyExists">Tu gestor de contraseñas ya tiene una llave de acceso para esta cuenta</string>
++  <string name="PasskeyInvalidResponse">No se pudo leer los datos de la llave de acceso</string>
++  <string name="login_PasskeyHint">Introduce tu número de teléfono o [inicia sesión con llave de acceso](%1$s)</string>
++  <string name="PasskeyUnsupportedTitle">No hay un gestor de contraseñas compatible</string>
++  <string name="PasskeyUnsupportedInfo">Algunos gestores de contraseñas, como el Gestor de contraseñas de Google, solo confían en la aplicación oficial de Telegram. Instala uno que no tenga esta restricción, como [Bitwarden](https://github.com/bitwarden/android), y actívalo en los ajustes de contraseñas de tu dispositivo.</string>
++  <string name="NoOtherTelegramApp">No hay otra app de Telegram instalada</string>
++  <string name="DownloadsActive">Descargando</string>
++  <string name="RecentlyDownloaded">Descargado recientemente</string>
++  <string name="PauseAll">Pausar todo</string>
++  <string name="ResumeAll">Reanudar todo</string>
++  <string name="RemoveFromDownloads">Eliminar de descargas</string>
++  <string name="ClearDownloadsList">Borrar lista de descargas</string>
++  <string name="ScanQRFullSubtitleLink">Escanea el código QR para iniciar sesión o abrir un enlace.</string>
++</resources>
+diff --git a/app/src/main/res/values-kk/moex_strings.xml b/app/src/main/res/values-kk/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-kk/moex_strings.xml
+@@ -0,0 +1,57 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">KaifogramX баптаулары</string>
++  <string name="GeneralMoexSettings">Жалпы</string>
++  <string name="InterfaceMoexSettings">Келбеті</string>
++  <string name="ChatsMoexSettings">Чат\'тар</string>
++  <string name="MoexCategories">Каталог\'тар</string>
++  <string name="MoexHideButtons">Хабарламалар панел\'і</string>
++  <string name="DisableCommandsButton">Бұйрықта</string>
++  <string name="DisableCameraButton">Камера</string>
++  <string name="DisableRecordButton">Медия</string>
++  <string name="MoexStickersCount">Стикер\'лер</string>
++  <string name="DisableStickerTimestamp">Стикер үстінде уақытты көрсетпе</string>
++  <string name="DrawerOptions">Шеткі панел баптаулар</string>
++  <string name="hidePhoneNumber">Нөмірімді жасыру</string>
++  <string name="ExperimentalOptions">Сынақ баптаулар</string>
++  <string name="PhoneHidden">Нөмірімді жасыру</string>
++  <string name="showIdProfile">Басқалардын ID\'ің көру</string>
++  <string name="DisableSendAsButton">Арналар</string>
++  <string name="hideMessagesBadge">\"Оқылмады\" белгісін жасыру</string>
++  <string name="changeSizeLimit">Сурет сапасы</string>
++  <string name="changeSizeLimitInfo">Суреттер қандай сапада жіберілсін, таңданыз</string>
++  <string name="CopiedPhoto">Сурет буффер\'ге сақталд</string>
++  <string name="CopyPhoto">Суретті көшіру</string>
++  <string name="Repeat">Қайталау</string>
++  <string name="changeHeaderText">Үсті мазмұны</string>
++  <string name="RememberOptions">Жіберу баптауларын есте сақтау</string>
++  <string name="RememberOptionsInfo">Жіберу кезіндегі баптауларды есте сақтап, әдепкі деп орнату</string>
++  <string name="SquareAvatar">Бейінді шаршыландыру</string>
++  <string name="MoexBlurDrawer">Бейінді бұлдырату</string>
++  <string name="MoexChatsHeader">Чат тізімі</string>
++  <string name="DisableReactions">Реакция\'ларды жасыру</string>
++  <string name="HideMessagePanelButtons">Хабарлама тақтасының түймелерін жасыру</string>
++  <string name="ProfileOptions">Бейін</string>
++  <string name="ActivityOptions">Белсенділік</string>
++  <string name="HideBottomBar">Астын жасыру</string>
++  <string name="MsgDetails">Мәліметтері</string>
++  <string name="Date">Күні</string>
++  <string name="SetId">Автор\'ы</string>
++  <string name="FilePath">Жазба орны</string>
++  <string name="FileSize">Өлшемі</string>
++  <string name="SenderId">Жіберуші</string>
++  <string name="FileRes">Жазба сапасы</string>
++  <string name="FileSongName">Ән атауы</string>
++  <string name="Document">Құжат</string>
++  <string name="Chat">Ча</string>
++  <string name="Edited">Өңделді</string>
++  <string name="MoexDarkenDrawer">Бейінді түндірейту</string>
++  <string name="SilentMessage">Хаттарды үнсіз жіберу</string>
++  <string name="ProfileNote">Ескертпе</string>
++  <string name="Edit">Өңдеу</string>
++  <string name="ProfileNoteHint">Ескертпелер тек Сізге көрінеді.</string>
++  <string name="frontCamera">Артқы камера</string>
++  <string name="RearCamera">Алғы камера</string>
++  <string name="Ask">Сұрау</string>
++  <string name="Platform">Платформа\'сы</string>
++</resources>
+diff --git a/app/src/main/res/values-pl/moex_strings.xml b/app/src/main/res/values-pl/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-pl/moex_strings.xml
+@@ -0,0 +1,30 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="GeneralMoexSettings">Ogólne</string>
++  <string name="InterfaceMoexSettings">Interfejs</string>
++  <string name="ChatsMoexSettings">Czaty</string>
++  <string name="MoexCategories">Kategorie</string>
++  <string name="MoexHideButtons">Panel wiadomości</string>
++  <string name="DisableCommandsButton">Ukryj przycisk komend</string>
++  <string name="DisableCameraButton">Ukryj przycisk aparatu</string>
++  <string name="DisableRecordButton">Ukryj przycisk nagrywania</string>
++  <string name="MoexStickersCount">Naklejki</string>
++  <string name="DisableStickerTimestamp">Ukryj czas na naklejkach</string>
++  <string name="DrawerOptions">Ustawienia menu głównego</string>
++  <string name="hidePhoneNumber">Ukryj numer telefonu</string>
++  <string name="ExperimentalOptions">Ustawienia eksperymentalne</string>
++  <string name="PhoneHidden">Telefon ukryty</string>
++  <string name="showIdProfile">Pokaż ID użytkowników w profilach</string>
++  <string name="DisableSendAsButton">Ukryj przycisk \"Wyślij jako kanał\"</string>
++  <string name="HideCameraButtonInfo">Ta opcja przynosi przycisk aparatu z panelu wiadomości do menu załączania</string>
++  <string name="hideMessagesBadge">Ukryj plakietkę nieprzeczytanych wiadomości</string>
++  <string name="changeSizeLimit">Rozdzielczość zdjęć</string>
++  <string name="changeSizeLimitInfo">Zmień rozdzielczość wysyłanych zdjęć</string>
++  <string name="SizeLimitDesc">Ta funkcja jest niestabilna i może powodować drobne błędy interfejsu. Zmień na **1280px** i wyczyść pamięć podręczną za pomocą ustawień, jeśli wystąpią problemy wizualne z wysyłanymi zdjęciami.</string>
++  <string name="CopiedPhoto">Zdjęcie zostało skopiowane do schowka</string>
++  <string name="CopyPhoto">Kopiuj zdjęcie</string>
++  <string name="Repeat">Powtórz</string>
++  <string name="changeHeaderText">Tekst nagłówka</string>
++  <string name="RememberOptions">Zapamiętaj opcje wysyłania</string>
++  <string name="RememberOptionsInfo">Pamiętaj poprzednio wybrane opcje wysyłania i ustaw je jako domyślnie</string>
++</resources>
+diff --git a/app/src/main/res/values-pt-rBR/moex_strings.xml b/app/src/main/res/values-pt-rBR/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-pt-rBR/moex_strings.xml
+@@ -0,0 +1,83 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">Opções do KaifogramX</string>
++  <string name="GeneralMoexSettings">Geral</string>
++  <string name="InterfaceMoexSettings">Interface</string>
++  <string name="ChatsMoexSettings">Conversas</string>
++  <string name="MoexCategories">Categorias</string>
++  <string name="MoexHideButtons">Painel de mensagem</string>
++  <string name="DisableCommandsButton">Comandos</string>
++  <string name="DisableCameraButton">Câmera</string>
++  <string name="DisableRecordButton">Mídia</string>
++  <string name="MoexStickersCount">Stickers</string>
++  <string name="DisableStickerTimestamp">Ocultar horário nos Stickers</string>
++  <string name="DrawerOptions">Opções do menu lateral</string>
++  <string name="hidePhoneNumber">Ocultar número do telefone</string>
++  <string name="ExperimentalOptions">Opções experimentais</string>
++  <string name="PhoneHidden">Telefone oculto</string>
++  <string name="showIdProfile">Mostrar o ID do usuário nos perfis</string>
++  <string name="DisableSendAsButton">Canais</string>
++  <string name="HideCameraButtonInfo">Ocultar a opção do botão da câmera também adiciona um botão da câmera ao menu de anexo</string>
++  <string name="hideMessagesBadge">Ocultar emblema de mensagens não lidas</string>
++  <string name="changeSizeLimit">Resolução da foto</string>
++  <string name="changeSizeLimitInfo">Alterar a resolução das fotos enviadas</string>
++  <string name="SizeLimitDesc">Esse recurso é instável e pode causar pequenos bugs na interface. Mude para **1280px** e limpe o cache através das configurações de armazenamento se você ver quaisquer erros visuais com fotos enviadas.</string>
++  <string name="CopiedPhoto">A foto foi copiada para a área de transferência</string>
++  <string name="CopyPhoto">Copiar foto</string>
++  <string name="Repeat">Repetir</string>
++  <string name="changeHeaderText">Texto do cabeçalho</string>
++  <string name="RememberOptions">Lembrar opções de envio</string>
++  <string name="RememberOptionsInfo">Lembrar a opção de envio selecionada anteriormente e configurá-la por padrão</string>
++  <string name="SquareAvatar">Bordas quadradas em avatares</string>
++  <string name="MoexBlurDrawer">Desfocar o avatar</string>
++  <string name="MoexChatsHeader">Lista de conversas</string>
++  <string name="TypingInstead">Enviar status de escolhendo um sticker</string>
++  <string name="TypingInsteadInfo" formatted="true">Ative para trazer o status **Escolhendo sticker** para seu antigo lugar</string>
++  <string name="DisableReactions">Ocultar reações</string>
++  <string name="HideMessagePanelButtons">Ocultar botões do painel de mensagem</string>
++  <string name="ProfileOptions">Perfil</string>
++  <string name="ActivityOptions">Atividade</string>
++  <string name="HideBottomBar">Ocultar barra inferior</string>
++  <string name="MsgDetails">Detalhes</string>
++  <string name="Date">Data</string>
++  <string name="SetId">Autor</string>
++  <string name="FilePath">Caminho</string>
++  <string name="FileSize">Tamanho</string>
++  <string name="SenderId">Remetente</string>
++  <string name="MimeType">Mime</string>
++  <string name="FileRes">Resolução</string>
++  <string name="FilePerformer">Performance</string>
++  <string name="FileSongName">Nome da música</string>
++  <string name="Document">Documento</string>
++  <string name="Chat">Chat</string>
++  <string name="Bitrate">Taxa de Bits</string>
++  <string name="StoryId">Quantidade</string>
++  <string name="Edited">Editado</string>
++  <string name="MoexDarkenDrawer">Avatar escurecido</string>
++  <string name="SilentMessage">Enviar mensagens silenciosas</string>
++  <string name="ProfileNote">Nota</string>
++  <string name="Edit">Editar</string>
++  <string name="ProfileNoteHint">As notas estão visíveis apenas para você.</string>
++  <string name="SelectRoundVideos">Câmera em vídeos redondos</string>
++  <string name="frontCamera">Frontal</string>
++  <string name="RearCamera">Traseira</string>
++  <string name="Ask">Perguntar</string>
++  <string name="Platform">Plataforma</string>
++  <string name="AudioPinned">Áudio adicionado ao perfil</string>
++  <string name="AudioAlreadyPinned">O áudio já está fixado no perfil</string>
++  <string name="RemoveProfileAudioConfirm">Remover %1$s do áudio do seu perfil?</string>
++  <string name="AudioUnpinned">Áudio removido do Perfil</string>
++  <string name="ProxyDisableOnVpn">Desabilitar enquanto a VPN do sistema estiver ativa</string>
++  <string name="ProxyDisableOnVpnHint">Quando uma VPN do sistema está conectada, roteie o tráfego do Telegram através dele ao invés do proxy. O proxy é restaurado automaticamente quando a VPN é desconectada.</string>
++  <string name="AutoPauseMedia">Pausar mídia do sistema</string>
++  <string name="AutoPauseMediaHint">Pausa a música ou outro áudio de outros aplicativos enquanto uma mensagem de voz, vídeo redondo ou vídeo toca em KaifogramX.</string>
++  <string name="AutoPauseMediaResume">Retomar após a reprodução</string>
++  <string name="ProxyAlertType">Tipo de Proxy</string>
++  <string name="ProxyAlertStatus">Status</string>
++  <string name="ProxyAlertCheck">verificar</string>
++  <string name="moex_birthdayBarSubtitle">Aniversário hoje</string>
++  <string name="moex_birthdaysTodayTitle">%1$d aniversários hoje</string>
++  <string name="AddToProfile">Adicionar ao Perfil</string>
++  <string name="RemoveFromProfile">Remover do Perfil</string>
++  <string name="ProfileChannel">Canal de Perfil</string>
++</resources>
+diff --git a/app/src/main/res/values-pt-rPT/moex_strings.xml b/app/src/main/res/values-pt-rPT/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-pt-rPT/moex_strings.xml
+@@ -0,0 +1,41 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">Opciones de KaifogramX</string>
++  <string name="GeneralMoexSettings">General</string>
++  <string name="InterfaceMoexSettings">Interfaz</string>
++  <string name="ChatsMoexSettings">Chats</string>
++  <string name="MoexCategories">Categorías</string>
++  <string name="MoexHideButtons">Panel de mensajes</string>
++  <string name="DisableCommandsButton">Comandos</string>
++  <string name="DisableCameraButton">Cámara</string>
++  <string name="DisableRecordButton">Multimedia</string>
++  <string name="MoexStickersCount">Stickers</string>
++  <string name="DisableStickerTimestamp">Ocultar hora en stickers</string>
++  <string name="DrawerOptions">Opciones del cajón</string>
++  <string name="hidePhoneNumber">Ocultar número de teléfono</string>
++  <string name="ExperimentalOptions">Opciones experimentales</string>
++  <string name="PhoneHidden">Número oculto</string>
++  <string name="showIdProfile">Mostrar ID de usuario en perfiles</string>
++  <string name="DisableSendAsButton">Canales</string>
++  <string name="HideCameraButtonInfo">Ocultar la opción de botón de cámara también añade un botón de cámara al fondo del menú de adjuntos</string>
++  <string name="hideMessagesBadge">Ocultar icono de mensajes no leídos</string>
++  <string name="changeSizeLimit">Resolución de fotos</string>
++  <string name="changeSizeLimitInfo">Cambiar la resolución de las fotos enviadas</string>
++  <string name="SizeLimitDesc">Esta función es inestable y puede causar un poco de errores menores de la interfaz. Cambia a **1280px** y limpia la caché a través de los ajustes de almacenamiento si ves algún error visual con las fotos enviadas.</string>
++  <string name="CopiedPhoto">La foto ha sido copiada al portapapeles</string>
++  <string name="CopyPhoto">Copiar foto</string>
++  <string name="Repeat">Repetir</string>
++  <string name="changeHeaderText">Texto de cabecera</string>
++  <string name="RememberOptions">Recordar opciones de envío</string>
++  <string name="RememberOptionsInfo">Recordar la opción de envío previamente seleccionada y establecerla por defecto</string>
++  <string name="SquareAvatar">Esquinas cuadradas en avatar</string>
++  <string name="MoexBlurDrawer">Desenfocar avatar</string>
++  <string name="MoexChatsHeader">Lista de chats</string>
++  <string name="TypingInstead">Enviar estado de \"Eligiendo sticker\"</string>
++  <string name="TypingInsteadInfo" formatted="true">Actívalo para traer el estado de **Eligiendo sticker** de vuelta</string>
++  <string name="DisableReactions">Ocultar reacciones</string>
++  <string name="HideMessagePanelButtons">Ocultar botones del panel de mensajes</string>
++  <string name="ProfileOptions">Perfil</string>
++  <string name="ActivityOptions">Actividad</string>
++  <string name="HideBottomBar">Ocultar barra inferior</string>
++</resources>
+diff --git a/app/src/main/res/values-ru/moex_strings.xml b/app/src/main/res/values-ru/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-ru/moex_strings.xml
+@@ -0,0 +1,137 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">Настройки KaifogramX</string>
++  <string name="GeneralMoexSettings">Основные</string>
++  <string name="InterfaceMoexSettings">Оформление</string>
++  <string name="ChatsMoexSettings">Чаты</string>
++  <string name="MoexCategories">Категории</string>
++  <string name="MoexHideButtons">Поле ввода сообщений</string>
++  <string name="DisableCommandsButton">Команды</string>
++  <string name="DisableCameraButton">Камера</string>
++  <string name="DisableRecordButton">Медиа</string>
++  <string name="MoexStickersCount">Стикеры</string>
++  <string name="DisableStickerTimestamp">Скрыть время на стикерах</string>
++  <string name="DrawerOptions">Настройки бокового меню</string>
++  <string name="hidePhoneNumber">Скрыть номер телефона</string>
++  <string name="ExperimentalOptions">Нестабильные настройки</string>
++  <string name="PhoneHidden">Телефон скрыт</string>
++  <string name="showIdProfile">Показывать ID в профиле</string>
++  <string name="DisableSendAsButton">Каналы</string>
++  <string name="HideCameraButtonInfo">Скрытие кнопки камеры на самом деле просто перемещает её в экран прикрепления вложения</string>
++  <string name="hideMessagesBadge">Скрыть метку с кнопки меню</string>
++  <string name="changeSizeLimit">Разрешение фото</string>
++  <string name="changeSizeLimitInfo">Изменить разрешение отправленных фото</string>
++  <string name="SizeLimitDesc">Эта функция нестабильна и может повлечь за собой пару визуальных проблем. Выберите **1280px** и очистите данные через меню хранилища если наблюдаете критические ошибки, связанные с отправкой фото.</string>
++  <string name="CopiedPhoto">Фотография была скопирована в буфер</string>
++  <string name="CopyPhoto">Копировать фото</string>
++  <string name="Repeat">Повторить</string>
++  <string name="changeHeaderText">Текст заголовка</string>
++  <string name="RememberOptions">Запомнить опции отправки</string>
++  <string name="RememberOptionsInfo">Запомнить ранее выбранные опции и установить их по умолчанию</string>
++  <string name="SquareAvatar">Квадратные углы аватарок</string>
++  <string name="MoexBlurDrawer">Размыть аватар</string>
++  <string name="MoexChatsHeader">Список чатов</string>
++  <string name="TypingInstead">Отправлять статус выбора стикера</string>
++  <string name="TypingInsteadInfo" formatted="true">Включите, чтобы отправить статус **Выбирает стикер** обратно</string>
++  <string name="DisableReactions">Скрыть реакции</string>
++  <string name="HideMessagePanelButtons">Скрыть кнопки панели сообщений</string>
++  <string name="ProfileOptions">Профиль</string>
++  <string name="ActivityOptions">Активность</string>
++  <string name="HideBottomBar">Скрыть нижнюю панель</string>
++  <string name="MsgDetails">Подробности</string>
++  <string name="Date">Дата</string>
++  <string name="SetId">Автор</string>
++  <string name="FilePath">Расположение</string>
++  <string name="FileSize">Размер</string>
++  <string name="SenderId">Отправитель</string>
++  <string name="MimeType">Mime</string>
++  <string name="FileRes">Разрешение</string>
++  <string name="FilePerformer">Исполнитель</string>
++  <string name="FileSongName">Название песни</string>
++  <string name="Document">Документ</string>
++  <string name="Chat">Чат</string>
++  <string name="Bitrate">Битрейт</string>
++  <string name="StoryId">Количество</string>
++  <string name="Edited">Изменено</string>
++  <string name="MoexDarkenDrawer">Затемнить аватар</string>
++  <string name="SilentMessage">Отправлять беззвучные сообщения</string>
++  <string name="ProfileNote">Заметка</string>
++  <string name="Edit">Редактировать</string>
++  <string name="ProfileNoteHint">Заметку видите только Вы.</string>
++  <string name="SelectRoundVideos">Камера в видеосообщениях</string>
++  <string name="frontCamera">Фронтальная</string>
++  <string name="RearCamera">Основная</string>
++  <string name="Ask">Спрашивать</string>
++  <string name="Platform">Платформа</string>
++  <string name="AudioPinned">Аудио добавлено в профиль</string>
++  <string name="AudioAlreadyPinned">Аудио уже в профиле</string>
++  <string name="RemoveProfileAudioConfirm">Удалить %1$s из вашего профиля?</string>
++  <string name="AudioUnpinned">Аудио удалено из профиля</string>
++  <string name="ProxyDisableOnVpn">Отключить при активном VPN</string>
++  <string name="ProxyDisableOnVpnHint">При подключении системного VPN трафик Telegram будет проходить минуя прокси. Прокси восстанавливается автоматически после отключения VPN.</string>
++  <string name="AutoPauseMedia">Авто пауза медиа системы</string>
++  <string name="AutoPauseMediaHint">Приостанавливать музыку или другие аудио из других приложений, когда голосовое сообщение или видео проигрывается в KaifogramX.</string>
++  <string name="AutoPauseMediaResume">Продолжить после воспроизведения</string>
++  <string name="ProxyAlertType">Тип прокси</string>
++  <string name="ProxyAlertStatus">Состояние</string>
++  <string name="ProxyAlertCheck">проверить</string>
++  <string name="moex_birthdayBarSubtitle">День рождения сегодня</string>
++  <string name="moex_birthdaysTodayTitle">%1$d дней рождения сегодня</string>
++  <string name="StickerShape">Форма</string>
++  <string name="StickerShapeRounded">Скругленные</string>
++  <string name="StickerShapeBubble">Сообщение</string>
++  <string name="StickerTimePosition">Положение времени</string>
++  <string name="StickerTimeBelow">Ниже стикера</string>
++  <string name="StickerTimeBeside">Рядом со стикером</string>
++  <string name="StickerTimeBubblesOnly">Положение и скрытие времени применяются только в режиме чатов.</string>
++  <string name="StickerPreviewMessage">Я могу есть стекло, оно мне не вредит.</string>
++  <string name="DrawerItems">Элементы бокового меню</string>
++  <string name="DrawerSettingsLocked">Настройки всегда остаются в боковом меню</string>
++  <string name="AllowTestDcLogin">Разрешить вход в тестовый DC</string>
++  <string name="AllowTestDcLoginInfo" formatted="true">Чтобы войти в тестовый сервер Telegram, удерживайте **Add Account** в боковом меню.</string>
++  <string name="SendCrashReports">Отправлять отчеты о сбоях</string>
++  <string name="SendCrashReportsInfo">Отправлять анонимный отчет при сбое KaifogramX, проблемы будут исправлены быстрее, а приложение станет более стабильным. Отчеты содержат только технические подробности, такие как ошибка, версия приложения и модель устройства. Они никогда не включают ваши сообщения, контакты или данные учетной записи и не содержат аналитики.</string>
++  <string name="ChannelBottomBar">Нижняя панель в каналах</string>
++  <string name="ChannelBottomBarInfo">Выберите действие, показанное в нижней части каналов. Если оно недоступно, то вместо него показываются сообщения каналу или звук.</string>
++  <string name="CollapseBottomBarOnScroll">Свернуть при прокрутке</string>
++  <string name="StaticBottomBar">Статическая панель</string>
++  <string name="PhotoSentFrom">Фото отправлено с %1$s</string>
++  <string name="AddToProfile">Добавить в профиль</string>
++  <string name="RemoveFromProfile">Убрать из профиля</string>
++  <string name="ProfileChannel">Личный канал</string>
++  <string name="HeaderAvatar">Показать аватар аккаунта вместо кнопки меню</string>
++  <string name="BotTokenLogin">Войти с помощью токена бота</string>
++  <string name="BotToken">Токен бота</string>
++  <string name="BotTokenLoginHint">Введите токен, полученный от @BotFather.</string>
++  <string name="BotNoChats">Нет списка чатов для ботов\n\nTelegram не позволяет ботам хранить истории сообщений. Поиск по имени пользователя для открытия чата; новые сообщения хранятся до перезапуска.</string>
++  <string name="BotSharedMediaUnavailable">Просмотр общих медиа недоступен для аккаунтов ботов.</string>
++  <string name="KeepAliveService">Фоновое соединение</string>
++  <string name="KeepAliveServiceTitle">Привношу милоту в чаты~</string>
++  <string name="KeepAliveServiceText">Ожидаем новые сообщения</string>
++  <string name="KeepAliveServiceInfo">Сохранять соединение с Telegram после закрытия приложения, так чтобы новые сообщения поступали даже когда push-уведомления задерживаются или блокируются. Система показывает уведомление перманентно, и потребление заряда может увеличиться.</string>
++  <string name="KeepAliveServiceTurnOn">Включить фоновое соединение</string>
++  <string name="NotificationsGuideKeepAlive">Эта версия KaifogramX не может получать push-уведомления на этом устройстве, поэтому новые сообщения приходят, только пока приложение открыто. Включите **Фоновое соединение**, чтобы оставаться на связи с Telegram после закрытия приложения.</string>
++  <string name="Passkeys">Ключи доступа</string>
++  <string name="PasskeysRetry">Не удалось загрузить. Нажмите, чтобы повторить</string>
++  <string name="PasskeyInfo">Ключ доступа надежно хранится в вашем менеджере паролей и позволяет входить с помощью лица, отпечатка пальца или блокировки экрана.</string>
++  <string name="PasskeyUnknown">Ключ доступа</string>
++  <string name="PasskeyLimitReached">Вы добавили максимальное количество ключей доступа. Удалите один, чтобы добавить новый.</string>
++  <string name="PasskeyCreatedOn">Создан %s</string>
++  <string name="PasskeyLastUsedOn">Использован %s</string>
++  <string name="PasskeyDeleteTitle">Удалить ключ доступа</string>
++  <string name="PasskeyDeleteText">После удаления этот ключ доступа нельзя будет использовать для входа.\n\nНе забудьте также удалить его из менеджера паролей.</string>
++  <string name="PasskeyAdded">Ключ доступа добавлен</string>
++  <string name="PasskeyExists">В вашем менеджере паролей уже есть ключ доступа для этого аккаунта</string>
++  <string name="PasskeyInvalidResponse">Не удалось прочитать данные ключа доступа</string>
++  <string name="login_PasskeyHint">Введите номер телефона или [войдите с помощью ключа доступа](%1$s)</string>
++  <string name="PasskeyUnsupportedTitle">Нет поддерживаемого менеджера паролей</string>
++  <string name="PasskeyUnsupportedInfo">Некоторые менеджеры паролей, например Менеджер паролей Google, доверяют только официальному приложению Telegram. Установите менеджер без этого ограничения, например [Bitwarden](https://github.com/bitwarden/android), и включите его в настройках паролей устройства.</string>
++  <string name="NoOtherTelegramApp">Другие приложения Telegram не установлены</string>
++  <string name="DownloadsActive">Загружаются</string>
++  <string name="RecentlyDownloaded">Недавно загруженные</string>
++  <string name="PauseAll">Приостановить все</string>
++  <string name="ResumeAll">Возобновить все</string>
++  <string name="RemoveFromDownloads">Убрать из загрузок</string>
++  <string name="ClearDownloadsList">Очистить список загрузок</string>
++  <string name="ScanQRFullSubtitleLink">Отсканируйте QR-код, чтобы войти или открыть ссылку.</string>
++</resources>
+diff --git a/app/src/main/res/values-tr/moex_strings.xml b/app/src/main/res/values-tr/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-tr/moex_strings.xml
+@@ -0,0 +1,41 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">KaifogramX seçenekleri</string>
++  <string name="GeneralMoexSettings">Genel</string>
++  <string name="InterfaceMoexSettings">Arayüz</string>
++  <string name="ChatsMoexSettings">Sohbetler</string>
++  <string name="MoexCategories">Kategoriler</string>
++  <string name="MoexHideButtons">Mesaj paneli</string>
++  <string name="DisableCommandsButton">Komutlar</string>
++  <string name="DisableCameraButton">Kamera</string>
++  <string name="DisableRecordButton">Medya</string>
++  <string name="MoexStickersCount">Çıkartmalar</string>
++  <string name="DisableStickerTimestamp">Çıkartmalarda zamanı gizle</string>
++  <string name="DrawerOptions">Drawer seçenekleri</string>
++  <string name="hidePhoneNumber">Telefon numarasını gizle</string>
++  <string name="ExperimentalOptions">Deneysel Seçenekler</string>
++  <string name="PhoneHidden">Telefon gizlendi</string>
++  <string name="showIdProfile">Profilde ID Göster</string>
++  <string name="DisableSendAsButton">Kanallar</string>
++  <string name="HideCameraButtonInfo">Kamera tuşunu gizleme özelliği aynı zamanda ekleme menüsünün altına bir kamera tuşu ekler</string>
++  <string name="hideMessagesBadge">Okunmamış mesajlar etiketini gizle</string>
++  <string name="changeSizeLimit">Fotoğraf çözünürlüğü</string>
++  <string name="changeSizeLimitInfo">Gönderilen fotoğrafların çözünürlüğünü değiştir</string>
++  <string name="SizeLimitDesc">Bu özellik düzgün çalışmaz ve biraz ufak arayüz sorununa yol açabilir. Eğer fotoğraf yollarken görsel bir soruna rastladıysanız **1280px** değerine getirin ve depolama ayarlarından önbelleği temizleyin.</string>
++  <string name="CopiedPhoto">Fotoğraf kopyalama panosuna kopyalandı</string>
++  <string name="CopyPhoto">Fotoğrafı kopyala</string>
++  <string name="Repeat">Tekrarla</string>
++  <string name="changeHeaderText">Başlık metni</string>
++  <string name="RememberOptions">Gönderme seçeneklerini hatırla</string>
++  <string name="RememberOptionsInfo">Son seçilen gönderme özelliklerini kaydet ve varsayılan olarak kullan</string>
++  <string name="SquareAvatar">Kare profil resmi kenarları</string>
++  <string name="MoexBlurDrawer">Profil resmini bulanıklaştır</string>
++  <string name="MoexChatsHeader">Sohbet listesi</string>
++  <string name="TypingInstead">Çıkartma seçiyor durumunu gönder</string>
++  <string name="TypingInsteadInfo" formatted="true">**Çıkartma seçiyor** durumu göndermeyi geri getirin</string>
++  <string name="DisableReactions">Tepkileri gizle</string>
++  <string name="HideMessagePanelButtons">Mesaj paneli tuşlarını gizle</string>
++  <string name="ProfileOptions">Profil</string>
++  <string name="ActivityOptions">Etkinlik</string>
++  <string name="HideBottomBar">Alt barı gizle</string>
++</resources>
+diff --git a/app/src/main/res/values-uk/moex_strings.xml b/app/src/main/res/values-uk/moex_strings.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values-uk/moex_strings.xml
+@@ -0,0 +1,80 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">Опції KaifogramX</string>
++  <string name="GeneralMoexSettings">Загальні</string>
++  <string name="InterfaceMoexSettings">Інтерфейс</string>
++  <string name="ChatsMoexSettings">Чати</string>
++  <string name="MoexCategories">Розділи</string>
++  <string name="MoexHideButtons">Панель повідомлень</string>
++  <string name="DisableCommandsButton">Приховати кнопку команд</string>
++  <string name="DisableCameraButton">Приховати кнопку камери</string>
++  <string name="DisableRecordButton">Приховати кнопку камери</string>
++  <string name="MoexStickersCount">Стікери</string>
++  <string name="DisableStickerTimestamp">Приховати час на наліпках</string>
++  <string name="DrawerOptions">Зовнішній вигляд меню</string>
++  <string name="hidePhoneNumber">Сховати мій номер телефону</string>
++  <string name="ExperimentalOptions">Експериментальні налаштування</string>
++  <string name="PhoneHidden">Номер телефону приховано</string>
++  <string name="showIdProfile">Відображати ID користувача в профілях</string>
++  <string name="DisableSendAsButton">Приховати кнопку \"Надіслати як канал\"</string>
++  <string name="HideCameraButtonInfo">Опція \"Приховати кнопку камери\" також додає кнопку камери в нижню частину меню вкладених файлів</string>
++  <string name="hideMessagesBadge">Приховати значок непрочитаних повідомлень</string>
++  <string name="changeSizeLimit">Роздільна здатність фото</string>
++  <string name="changeSizeLimitInfo">Змінити роздільну здатність надісланих фото</string>
++  <string name="SizeLimitDesc">Ця функція нестабільна і може спричиняти незначні помилки інтерфейсу. Змініть на **1280px** і очистіть кеш у налаштуваннях сховища, якщо ви помітили візуальні помилки у надісланх фото.</string>
++  <string name="CopiedPhoto">Фотографію скопійовано в буфер обміну</string>
++  <string name="CopyPhoto">Скопіювати фотографію</string>
++  <string name="Repeat">Повторити</string>
++  <string name="changeHeaderText">Текст заголовку</string>
++  <string name="RememberOptions">Запам\'ятати параметри надсилання</string>
++  <string name="RememberOptionsInfo">Запам\'ятати попередньо обрану опцію надсилання та встановити її за замовчуванням</string>
++  <string name="SquareAvatar">Квадратні кути аватарок</string>
++  <string name="MoexBlurDrawer">Розмити аватар</string>
++  <string name="MoexChatsHeader">Список чатів</string>
++  <string name="TypingInstead">Надсилати статус вибору наліпки</string>
++  <string name="TypingInsteadInfo" formatted="true">Це відправить статус **пише** замість **вибору** наліпки</string>
++  <string name="DisableReactions">Приховати реакції</string>
++  <string name="HideMessagePanelButtons">Приховати кнопки панелі повідомлень</string>
++  <string name="ProfileOptions">Профіль</string>
++  <string name="ActivityOptions">Активність</string>
++  <string name="HideBottomBar">Приховати нижню панель</string>
++  <string name="MsgDetails">Подробиці</string>
++  <string name="Date">Дата</string>
++  <string name="SetId">Автор</string>
++  <string name="FilePath">Шлях</string>
++  <string name="FileSize">Розмір</string>
++  <string name="SenderId">Відправник</string>
++  <string name="MimeType">Тип Mime</string>
++  <string name="FileRes">Роздільна здатність файлу</string>
++  <string name="FilePerformer">Виконавець</string>
++  <string name="FileSongName">Назва пісні</string>
++  <string name="Document">Документ</string>
++  <string name="Chat">Чат</string>
++  <string name="Bitrate">Бітрейт</string>
++  <string name="StoryId">Кількість</string>
++  <string name="Edited">Відредаговано</string>
++  <string name="MoexDarkenDrawer">Затемнити аватар</string>
++  <string name="SilentMessage">Надсилати беззвучні повідомлення</string>
++  <string name="ProfileNote">Замітка</string>
++  <string name="Edit">Редагувати</string>
++  <string name="ProfileNoteHint">Замітку бачите лише ви.</string>
++  <string name="SelectRoundVideos">Камера в відеоповідомленнях</string>
++  <string name="frontCamera">Фронтальна</string>
++  <string name="RearCamera">Основна</string>
++  <string name="Ask">Запитувати</string>
++  <string name="Platform">Платформа</string>
++  <string name="AudioPinned">Аудіо додано до Профілю</string>
++  <string name="AudioAlreadyPinned">Аудіо вже додано до Профілю</string>
++  <string name="RemoveProfileAudioConfirm">Прибрати %1$s з вашого Профілю?</string>
++  <string name="AudioUnpinned">Аудіо прибрано з профілю</string>
++  <string name="ProxyDisableOnVpn">Відключати при активному VPN</string>
++  <string name="ProxyDisableOnVpnHint">При підключенні системного VPN трафік Telegram проходитиме через нього, оминаючи проксі. Проксі відновлюється автоматично після вимкнення VPN.</string>
++  <string name="AutoPauseMedia">Автопауза системних медіа</string>
++  <string name="AutoPauseMediaHint">Призупиняти музику або інші аудіо з інших програм, коли голосове повідомлення, відеоповідомлення або відео програється в KaifogramX.</string>
++  <string name="AutoPauseMediaResume">Продовжити після відтворення</string>
++  <string name="ProxyAlertType">Тип проксі</string>
++  <string name="ProxyAlertStatus">Стан</string>
++  <string name="ProxyAlertCheck">перевірити</string>
++  <string name="moex_birthdayBarSubtitle">День народження сьогодні</string>
++  <string name="moex_birthdaysTodayTitle">%1$d дні народження сьогодні</string>
++</resources>
+diff --git a/app/src/main/res/values/moex_ids.xml b/app/src/main/res/values/moex_ids.xml
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/res/values/moex_ids.xml
+@@ -0,0 +1,112 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <item name="btn_GeneralMoexSettings" type="id" />
++  <item name="btn_InterfaceMoexSettings" type="id" />
++  <item name="btn_ChatsMoexSettings" type="id" />
++  <item name="controller_moexSettings" type="id" />
++  <item name="btn_disableCameraButton" type="id" />
++  <item name="btn_disableRecordButton" type="id" />
++  <item name="btn_disableCommandsButton" type="id" />
++  <item name="btn_moexSettings" type="id" />
++  <item name="btn_disableStickerTimestamp" type="id" />
++  <item name="btn_chatId" type="id" />
++  <item name="btn_hidePhone" type="id" />
++  <item name="btn_allowTestDcLogin" type="id" />
++  <item name="btn_showIdProfile" type="id" />
++  <item name="btn_disableSendAsButton" type="id" />
++  <item name="btn_roundedStickers" type="id" />
++  <item name="btn_IncreaseRecents" type="id" />
++  <item name="btn_hideMessagesBadge" type="id" />
++  <item name="btn_changeSizeLimit" type="id" />
++  <item name="btn_sizeLimit800" type="id" />
++  <item name="btn_sizeLimit1280" type="id" />
++  <item name="btn_sizeLimit2560" type="id" />
++  <item name="btn_copyPhoto" type="id" />
++  <item name="btn_saveSticker" type="id" />
++  <item name="btn_msgRepeat" type="id" />
++  <item name="btn_rememberOptions" type="id" />
++  <item name="btn_squareAvatar" type="id"/>
++  <item name="btn_blurDrawer" type="id" />
++  <item name="btn_headerText" type="id" />
++  <item name="btn_headerTextChats" type="id" />
++  <item name="btn_headerTextMoex" type="id" />
++  <item name="btn_headerTextUsername" type="id" />
++  <item name="btn_headerTextName" type="id" />
++  <item name="btn_typingInstead" type="id"/>
++  <item name="btn_disableReactions" type="id"/>
++  <item name="btn_hideMessagePanelButtons" type="id" />
++  <item name="btn_hideBottomBar" type="id" />
++  <item name="btn_channelBottomBar" type="id" />
++  <item name="btn_channelBottomBarMode" type="id" />
++  <item name="btn_channelBottomBarCollapse" type="id" />
++  <item name="btn_channelBottomBarStatic" type="id" />
++  <item name="btn_channelBottomActionDiscuss" type="id" />
++  <item name="btn_channelBottomActionMute" type="id" />
++  <item name="btn_channelBottomActionDirectMessages" type="id" />
++  <item name="controller_details" type="id"/>
++  <item name="btn_msgDetails" type="id"/>
++  <item name="btn_chatIdDetails" type="id"/>
++  <item name="btn_dateDetails" type="id"/>
++  <item name="btn_senderDetails" type="id"/>
++  <item name="btn_authorDetails" type="id"/>
++  <item name="btn_openPath" type="id"/>
++  <item name="btn_audioPerformerDetails" type="id"/>
++  <item name="btn_audioSongNameDetails" type="id"/>
++  <item name="btn_openProfile" type="id"/>
++  <item name="btn_openGroupProfile" type="id"/>
++  <item name="btn_mime" type="id" />
++  <item name="btn_fileRes" type="id" />
++  <item name="btn_fileCaption" type="id" />
++  <item name="btn_filePath" type="id" />
++  <item name="btn_fileName" type="id" />
++  <item name="btn_fileDuration" type="id" />
++  <item name="btn_stickerEmojiDetails" type="id" />
++  <item name="btn_mediaBitrate" type="id" />
++  <item name="btn_storyId" type="id" />
++  <item name="btn_darkenDrawer" type="id" />
++  <item name="btn_saveDocument" type="id" />
++  <item name="btn_MiscMoexSettings" type="id" />
++  <item name="btn_profileNote" type="id" />
++  <item name="btn_profileNote_copy" type="id" />
++  <item name="btn_profileNote_edit" type="id" />
++  <item name="btn_profileNote_clear" type="id" />
++  <item name="btn_personalChannel" type="id"/>
++  <item name="rearRoundVideo" type="id"/>
++  <item name="frontRoundVideo" type="id"/>
++  <item name="askRoundVideo" type="id"/>
++  <item name="btn_pinAudioProfile" type="id" />
++  <item name="btn_removeProfileAudio" type="id" />
++  <item name="btn_proxyDisableOnVpn" type="id" />
++  <item name="btn_autoPauseMedia" type="id" />
++  <item name="autoPauseTypeVoice" type="id" />
++  <item name="autoPauseTypeRound" type="id" />
++  <item name="autoPauseTypeVideo" type="id" />
++  <item name="btn_autoPauseResume" type="id" />
++  <item name="btn_recentChannel" type="id" />
++  <item name="btn_setPersonalChannel" type="id" />
++  <item name="btn_toggleEdgeAnimSide" type="id" />
++  <item name="btn_profileChannel" type="id" />
++  <item name="btn_headerAvatar" type="id" />
++  <item name="btn_botTokenLogin" type="id" />
++  <item name="btn_keepAliveService" type="id" />
++  <item name="btn_passkeySettings" type="id" />
++  <item name="btn_passkeyAdd" type="id" />
++  <item name="stickerAppearancePreview" type="id" />
++  <item name="btn_stickerSize" type="id" />
++  <item name="btn_stickerShape" type="id" />
++  <item name="btn_stickerShapeDefault" type="id" />
++  <item name="btn_stickerShapeRounded" type="id" />
++  <item name="btn_stickerShapeBubble" type="id" />
++  <item name="btn_stickerTimePosition" type="id" />
++  <item name="btn_stickerTimeOverlay" type="id" />
++  <item name="btn_stickerTimeBelow" type="id" />
++  <item name="btn_stickerTimeBeside" type="id" />
++  <item name="btn_crashReports" type="id" />
++  <item name="menu_btn_downloads" type="id" />
++  <item name="controller_downloads" type="id" />
++  <item name="btn_pauseAllDownloads" type="id" />
++  <item name="btn_clearRecentDownloads" type="id" />
++  <item name="btn_removeFromDownloads" type="id" />
++  <item name="btn_drawerItems" type="id" />
++  <item name="btn_drawerItem" type="id" />
++</resources>
+diff --git a/app/src/main/res/values/moex_strings.xml b/app/src/main/res/values/moex_strings.xml
+new file mode 100755
+--- /dev/null
++++ b/app/src/main/res/values/moex_strings.xml
+@@ -0,0 +1,144 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++  <string name="MoexSettings">KaifogramX options</string>
++  <string name="GeneralMoexSettings">General</string>
++  <string name="InterfaceMoexSettings">Interface</string>
++  <string name="ChatsMoexSettings">Chats</string>
++  <string name="MoexCategories">Categories</string>
++  <string name="MoexHideButtons">Message panel</string>
++  <string name="DisableCommandsButton">Commands</string>
++  <string name="DisableCameraButton">Camera</string>
++  <string name="DisableRecordButton">Media</string>
++  <string name="MoexStickersCount">Stickers</string>
++  <string name="DisableStickerTimestamp">Hide time on stickers</string>
++  <string name="DrawerOptions">Drawer appearance</string>
++  <string name="hidePhoneNumber">Hide phone number</string>
++  <string name="ExperimentalOptions">Experimental options</string>
++  <string name="PhoneHidden">Phone hidden</string>
++  <string name="showIdProfile">Show User ID in profiles</string>
++  <string name="DisableSendAsButton">Channels</string>
++  <string name="HideCameraButtonInfo">Hide camera button option also adds a camera button to the buttom of the attach menu</string>
++  <string name="hideMessagesBadge">Hide unread messages badge</string>
++  <string name="px800" translatable="false">800px</string>
++  <string name="px1280" translatable="false">1280px</string>
++  <string name="px2560" translatable="false">2560px</string>
++  <string name="changeSizeLimit">Photo resolution</string>
++  <string name="changeSizeLimitInfo">Change the resolution of sent photos</string>
++  <string name="SizeLimitDesc">This feature is unstable and can cause a bit of minor interface bugs. Change to **1280px** and clear cache via storage settings if you see any visual bugs with sent photos.</string>
++  <string name="CopiedPhoto">Photo has been copied to the clipboard</string>
++  <string name="CopyPhoto">Copy photo</string>
++  <string name="Repeat">Repeat</string>
++  <string name="changeHeaderText">Header text</string>
++  <string name="RememberOptions">Remember send options</string>
++  <string name="RememberOptionsInfo">Remember previously selected send option and set it by default</string>
++  <string name="SquareAvatar">Square avatar corners</string>
++  <string name="MoexBlurDrawer">Blur avatar</string>
++  <string name="MoexChatsHeader">Chats list</string>
++  <string name="TypingInstead">Send choosing sticker status</string>
++  <string name="TypingInsteadInfo" formatted="true">This will send **typing** status instead of **choosing** sticker</string>
++  <string name="DisableReactions">Hide reactions</string>
++  <string name="HideMessagePanelButtons">Hide message panel buttons</string>
++  <string name="ProfileOptions">Profile</string>
++  <string name="ActivityOptions">Activity</string>
++  <string name="HideBottomBar">Hide bottom bar</string>
++  <string name="MsgDetails">Details</string>
++  <string name="Date">Date</string>
++  <string name="SetId">Author</string>
++  <string name="FilePath">Path</string>
++  <string name="FileSize">Size</string>
++  <string name="SenderId">Sender</string>
++  <string name="MimeType">Mime</string>
++  <string name="FileRes">Resolution</string>
++  <string name="FilePerformer">Performer</string>
++  <string name="FileSongName">Song Name</string>
++  <string name="Document">Document</string>
++  <string name="Chat">Chat</string>
++  <string name="Bitrate">Bitrate</string>
++  <string name="StoryId">Count</string>
++  <string name="Edited">Edited</string>
++  <string name="MoexDarkenDrawer">Darken avatar</string>
++  <string name="SilentMessage">Send silent messsages</string>
++  <string name="ProfileNote">Note</string>
++  <string name="Edit">Edit</string>
++  <string name="ProfileNoteHint">Notes are only visible for you.</string>
++  <string name="SelectRoundVideos">Camera in round videos</string>
++  <string name="frontCamera">Frontal</string>
++  <string name="RearCamera">Rear</string>
++  <string name="Ask">Ask</string>
++  <string name="Platform">Platform</string>
++  <string name="DcID" translatable="false">DC</string>
++  <string name="DcInfo" translatable="false">DC%1$d, %2$s</string>
++  <string name="AddToProfile">Add to Profile</string>
++  <string name="AudioPinned">Audio added to Profile</string>
++  <string name="AudioAlreadyPinned">Audio is already pinned to Profile</string>
++  <string name="RemoveFromProfile">Remove from Profile</string>
++  <string name="RemoveProfileAudioConfirm">Remove %1$s from your profile audio?</string>
++  <string name="AudioUnpinned">Audio removed from Profile</string>
++  <string name="ProxyDisableOnVpn">Disable while system VPN is active</string>
++  <string name="ProxyDisableOnVpnHint">When a system VPN is connected, route Telegram traffic through it instead of the proxy. The proxy is restored automatically once the VPN is disconnected.</string>
++  <string name="AutoPauseMedia">Pause system media</string>
++  <string name="AutoPauseMediaHint">Briefly pause music or other audio from other apps while a voice message, round video, or video plays in KaifogramX.</string>
++  <string name="AutoPauseMediaResume">Resume after playback</string>
++  <string name="ProxyAlertType">Proxy type</string>
++  <string name="ProxyAlertStatus">Status</string>
++  <string name="ProxyAlertCheck">check</string>
++  <string name="ProxyMtprotoFakeTls" translatable="false">(FakeTLS)</string>
++  <string name="ProxyMtprotoSecure" translatable="false">(secure)</string>
++  <string name="ProxyMtprotoPlain" translatable="false">(plain)</string>
++  <string name="moex_birthdayBarSubtitle">Birthday today</string>
++  <string name="moex_birthdaysTodayTitle">%1$d birthdays today</string>
++  <string name="ProfileChannel">Profile Channel</string>
++  <string name="HeaderAvatar">Show account avatar instead of menu button</string>
++  <string name="BotTokenLogin">Log in with bot token</string>
++  <string name="BotToken">Bot token</string>
++  <string name="BotTokenLoginHint">Enter the token you got from @BotFather.</string>
++  <string name="BotNoChats">No chat list for bots\n\nTelegram doesn\'t let bots keep message history. Search by username to open a chat; new messages stay until the app restarts.</string>
++  <string name="BotSharedMediaUnavailable">Shared media browsing is not available for bot accounts.</string>
++  <string name="KeepAliveService">Background connection</string>
++  <string name="KeepAliveServiceTitle">Sprinkling moe over chats ~</string>
++  <string name="KeepAliveServiceText">Waiting for new messages</string>
++  <string name="KeepAliveServiceInfo">Keep a connection to Telegram while the app is closed, so new messages arrive even when push notifications are delayed or blocked. Android shows an ongoing notification while it\'s on, and battery usage may increase.</string>
++  <string name="KeepAliveServiceTurnOn">Turn on background connection</string>
++  <string name="NotificationsGuideKeepAlive">This version of KaifogramX can\'t get push notifications on this device, so new messages only arrive while the app is open. Turn on **Background connection** to stay connected to Telegram while the app is closed.</string>
++  <string name="PasskeysRetry">Couldn\'t load. Tap to retry</string>
++  <string name="PasskeyInfo">Your passkey is stored securely in your password manager, and lets you log in with your face, fingerprint or screen lock.</string>
++  <string name="PasskeyUnknown">Passkey</string>
++  <string name="PasskeyLimitReached">You\'ve added the maximum number of passkeys. Delete one to add another.</string>
++  <string name="PasskeyCreatedOn">Created %s</string>
++  <string name="PasskeyLastUsedOn">Last used %s</string>
++  <string name="PasskeyDeleteTitle">Delete Passkey</string>
++  <string name="PasskeyDeleteText">Once deleted, this passkey can\'t be used to log in.\n\nDon\'t forget to remove it from your password manager too.</string>
++  <string name="PasskeyExists">Your password manager already has a passkey for this account</string>
++  <string name="PasskeyInvalidResponse">Couldn\'t read the passkey data</string>
++  <string name="login_PasskeyHint">Please enter your phone number or [log in using passkey](%1$s)</string>
++  <string name="PasskeyUnsupportedTitle">No supported password manager</string>
++  <string name="PasskeyUnsupportedInfo">Some password managers, such as Google Password Manager, only trust the official Telegram app. Install one without this restriction, such as [Bitwarden](https://github.com/bitwarden/android), and turn it on in your device\'s password settings.</string>
++  <string name="StickerSizeDp" translatable="false">%1$d dp</string>
++  <string name="StickerShape">Shape</string>
++  <string name="StickerShapeRounded">Rounded</string>
++  <string name="StickerShapeBubble">Message bubble</string>
++  <string name="StickerTimePosition">Time position</string>
++  <string name="StickerTimeBelow">Below sticker</string>
++  <string name="StickerTimeBeside">Beside sticker</string>
++  <string name="StickerTimeBubblesOnly">Time position and hiding apply only to the bubble chat style.</string>
++  <string name="StickerPreviewMessage">I can eat glass and it doesn\'t hurt me.</string>
++  <string name="SendCrashReports">Send crash reports</string>
++  <string name="SendCrashReportsInfo">Send an anonymous report when KaifogramX crashes, so issues get fixed sooner and the app becomes more stable. Reports contain only technical details such as the error, app version and device model. They never include your messages, contacts or account data, and contain no analytics.</string>
++  <string name="AllowTestDcLogin">Allow test DC login</string>
++  <string name="AllowTestDcLoginInfo" formatted="true">Long press **Add Account** in the side menu to sign in on the Telegram test server.</string>
++  <string name="ChannelBottomBar">Channel bottom bar</string>
++  <string name="ChannelBottomBarInfo">Choose the action shown at the bottom of channels. If it isn\'t available, Discuss, Direct Messages or Mute is shown instead.</string>
++  <string name="CollapseBottomBarOnScroll">Collapse on scroll</string>
++  <string name="StaticBottomBar">Static bar</string>
++  <string name="NoOtherTelegramApp">No other Telegram app is installed</string>
++  <string name="DownloadsActive">Downloading</string>
++  <string name="RecentlyDownloaded">Recently downloaded</string>
++  <string name="PauseAll">Pause all</string>
++  <string name="ResumeAll">Resume all</string>
++  <string name="RemoveFromDownloads">Remove from downloads</string>
++  <string name="ClearDownloadsList">Clear download list</string>
++  <string name="PhotoSentFrom">Photo sent from %1$s</string>
++  <string name="DrawerItems">Side menu items</string>
++  <string name="DrawerSettingsLocked">Settings always stays in the side menu</string>
++  <string name="ScanQRFullSubtitleLink">Scan the QR code to log in or open a link.</string>
++</resources>

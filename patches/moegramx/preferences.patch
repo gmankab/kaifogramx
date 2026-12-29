@@ -1,0 +1,3908 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Add MoeGramX preferences, helpers and settings screens
+
+Port the changes from moeCrafters/moeGramX to Telegram X FOSS 1840.
+Retain the client branding, launcher assets and privacy policy of the base build.
+
+Upstream-base: 65d87dec04e77f9fe7307e9e7c3bb37c5cbb9364
+Upstream-commit: adcc1d8b4dc25e80d64799dc83b304f2d749cac6
+Upstream-authors: Kira Roubin, immat0x1, Vladislav Opolev
+Assisted-by: gpt-6.3 astra medium
+---
+diff --git a/app/src/main/java/moe/kirao/mgx/KeepAliveHelper.java b/app/src/main/java/moe/kirao/mgx/KeepAliveHelper.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/KeepAliveHelper.java
+@@ -0,0 +1,199 @@
++package moe.kirao.mgx;
++
++import android.app.NotificationManager;
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.os.Build;
++import android.util.SparseArray;
++
++import androidx.annotation.Nullable;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.service.BaseForegroundService;
++import org.thunderdog.challegram.service.FetchNotificationService;
++import org.thunderdog.challegram.telegram.GlobalAccountListener;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.telegram.TdlibAccount;
++import org.thunderdog.challegram.telegram.TdlibManager;
++import org.thunderdog.challegram.telegram.TdlibNotificationManager;
++import org.thunderdog.challegram.tool.Intents;
++import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.unsorted.AppContext;
++
++public class KeepAliveHelper {
++  private static final String CHANNEL_ID = "keep_alive";
++
++  private static final int STATE_STOPPED = 0, STATE_STARTING = 1, STATE_RUNNING = 2;
++
++  private static volatile int state = STATE_STOPPED;
++  private static long currentTaskId = -1;
++  private static SparseArray<Tdlib> references = new SparseArray<>();
++
++  private static final GlobalAccountListener accountListener = new GlobalAccountListener() {
++    @Override
++    public void onAccountSwitched (TdlibAccount newAccount, TdApi.User profile, int reason, TdlibAccount oldAccount) {
++      postSync();
++    }
++
++    @Override
++    public void onAuthorizationStateChanged (TdlibAccount account, TdApi.AuthorizationState authorizationState, int status) {
++      postSync();
++    }
++
++    @Override
++    public void onActiveAccountAdded (TdlibAccount account, int position) {
++      postSync();
++    }
++
++    @Override
++    public void onActiveAccountRemoved (TdlibAccount account, int position) {
++      postSync();
++    }
++  };
++
++  /**
++   * Until the user picks a value, the background connection is on when this build can't get pushes on the device.
++   */
++  public static boolean isEnabled () {
++    Boolean enabled = MoexConfig.instance().getKeepAliveService();
++    return enabled != null ? enabled : !TdlibNotificationManager.hasRemotePushService();
++  }
++
++  public static boolean isActive () {
++    return state != STATE_STOPPED;
++  }
++
++  public static void sync (Context context) {
++    if (isEnabled() && hasNotifyingAccounts()) {
++      if (state == STATE_RUNNING) {
++        updateReferences();
++      } else if (state == STATE_STOPPED) {
++        state = STATE_STARTING;
++        currentTaskId--;
++        if (!BaseForegroundService.startForegroundService(context, newStartIntent(context, currentTaskId), currentTaskId, TdlibAccount.NO_ID)) {
++          state = STATE_STOPPED;
++        }
++      }
++    } else {
++      MoexConfig.instance().setKeepAliveServiceStarted(false);
++      if (state != STATE_STOPPED) {
++        if (!FetchNotificationService.stopForegroundTask(context, currentTaskId, TdlibAccount.NO_ID)) {
++          context.stopService(new Intent(context, FetchNotificationService.class));
++        }
++        setStopped();
++      }
++    }
++  }
++
++  private static boolean hasNotifyingAccounts () {
++    for (TdlibAccount account : TdlibManager.instance()) {
++      if (account.allowNotifications()) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  private static void postSync () {
++    UI.post(() -> sync(AppContext.get()));
++  }
++
++  private static Intent newStartIntent (Context context, long taskId) {
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++      android.app.NotificationChannel channel = new android.app.NotificationChannel(CHANNEL_ID, Lang.getString(R.string.KeepAliveService), NotificationManager.IMPORTANCE_MIN);
++      channel.setShowBadge(false);
++      ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).createNotificationChannel(channel);
++    }
++    return BaseForegroundService.newStartIntent(FetchNotificationService.class, context,
++      Lang.getString(R.string.KeepAliveServiceTitle), Lang.getString(R.string.KeepAliveServiceText), CHANNEL_ID, R.drawable.baseline_sync_white_24,
++      taskId, TdlibAccount.NO_ID, true, Intents.ACTION_OPEN_KEEP_ALIVE_SETTINGS, success -> onStarted(taskId, success)
++    );
++  }
++
++  private static void onStarted (long taskId, boolean success) {
++    if (taskId != currentTaskId || state != STATE_STARTING) {
++      return;
++    }
++    if (!success) {
++      setStopped();
++      return;
++    }
++    state = STATE_RUNNING;
++    MoexConfig.instance().setKeepAliveServiceStarted(true);
++    TdlibManager.instance().global().addAccountListener(accountListener);
++    sync(AppContext.get());
++    notifyStateChanged();
++  }
++
++  public static @Nullable Intent newRestartIntent (Context context) {
++    if (state != STATE_STOPPED) {
++      setStopped(); // Whatever was tracked went away with the service
++    }
++    if (!isEnabled() || !hasNotifyingAccounts()) {
++      return null;
++    }
++    state = STATE_STARTING;
++    currentTaskId--;
++    return newStartIntent(context, currentTaskId);
++  }
++
++  public static void onServiceDestroyed () {
++    if (state == STATE_RUNNING) {
++      setStopped();
++    }
++  }
++
++  private static void setStopped () {
++    if (state == STATE_RUNNING) {
++      TdlibManager.instance().global().removeAccountListener(accountListener);
++      releaseReferences();
++    }
++    state = STATE_STOPPED;
++    notifyStateChanged();
++  }
++
++  private static void updateReferences () {
++    SparseArray<Tdlib> newReferences = new SparseArray<>();
++    for (TdlibAccount account : TdlibManager.instance()) {
++      if (account.allowNotifications()) {
++        Tdlib tdlib = references.get(account.id);
++        if (tdlib != null) {
++          references.remove(account.id);
++        } else {
++          tdlib = account.tdlib();
++          tdlib.incrementKeepAliveReferenceCount();
++        }
++        newReferences.put(account.id, tdlib);
++      }
++    }
++    releaseReferences();
++    references = newReferences;
++  }
++
++  private static void releaseReferences () {
++    for (int i = 0; i < references.size(); i++) {
++      references.valueAt(i).decrementKeepAliveReferenceCount();
++    }
++    references.clear();
++  }
++
++  private static void notifyStateChanged () {
++    TdlibManager.instance().global().notifyResolvableProblemAvailabilityMightHaveChanged();
++  }
++
++  public static class BootReceiver extends BroadcastReceiver {
++    @Override
++    public void onReceive (Context context, Intent intent) {
++      String action = intent.getAction();
++      if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
++        AppContext.init(context.getApplicationContext());
++        if (MoexConfig.instance().wasKeepAliveServiceStarted()) {
++          sync(context);
++        }
++      }
++    }
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/MoexConfig.java b/app/src/main/java/moe/kirao/mgx/MoexConfig.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/MoexConfig.java
+@@ -0,0 +1,593 @@
++package moe.kirao.mgx;
++
++import android.content.SharedPreferences;
++import android.os.SystemClock;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++
++
++import org.drinkmore.Tracer;
++import org.thunderdog.challegram.Log;
++import org.thunderdog.challegram.unsorted.AppContext;
++import org.thunderdog.challegram.unsorted.Settings;
++
++import java.io.File;
++import java.io.FileNotFoundException;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++import java.util.concurrent.atomic.AtomicBoolean;
++
++import me.vkryl.core.MathUtils;
++import me.vkryl.core.reference.ReferenceList;
++import me.vkryl.leveldb.LevelDB;
++import moe.kirao.mgx.utils.SystemUtils;
++
++public class MoexConfig {
++
++  private static final int VERSION = 1;
++  private static final AtomicBoolean hasInstance = new AtomicBoolean(false);
++  private static volatile MoexConfig instance;
++  private final LevelDB config;
++  private static final String KEY_VERSION = "version";
++
++  public static final String KEY_DISABLE_CAMERA_BUTTON = "disable_camera_button";
++  public static final String KEY_DISABLE_RECORD_BUTTON = "disable_record_button";
++  public static final String KEY_DISABLE_COMMANDS_BUTTON = "disable_commands_button";
++  public static final String KEY_HIDE_STICKER_TIMESTAMP = "hide_sticker_timestamp";
++  public static final String KEY_ALLOW_TEST_DC_LOGIN = "enable_features_button";
++  public static final String KEY_HIDE_PHONE_NUMBER = "hide_phone_number";
++  public static final String KEY_DISABLE_SEND_AS_BUTTON = "disable_send_as_button";
++  private static final String KEY_ROUNDED_STICKERS = "rounded_stickers";
++  public static final String KEY_STICKER_SHAPE = "sticker_shape";
++  public static final String KEY_STICKER_SIZE = "sticker_size";
++  public static final String KEY_STICKER_TIME_POSITION = "sticker_time_position";
++  public static final String KEY_HIDE_MESSAGES_BADGE = "hide_messages_badge";
++  public static final String KEY_CHANGE_SIZE_LIMIT = "change_size_limit";
++  public static final String KEY_REMEMBER_SEND_OPTIONS = "remember_send_options";
++  public static final String KEY_REMEMBER_SEND_OPTIONS_AUTHOR = "remember_send_options_author";
++  public static final String KEY_REMEMBER_SEND_OPTIONS_CAPTIONS = "remember_send_options_captions";
++  public static final String KEY_REMEMBER_SEND_OPTIONS_SOUND = "remember_send_options_sound";
++  public static final String KEY_SQUARE_AVATAR = "square_avatar";
++  public static final String KEY_BLUR_DRAWER = "blur_drawer";
++  public static final String KEY_CHANGE_HEADER_TEXT = "change_header_text";
++  public static final String KEY_TYPING_INSTEAD_CHOOSING = "typing_instead_choosing";
++  public static final String KEY_DISABLE_REACTIONS = "disable_reactions";
++  private static final String KEY_HIDE_BOTTOM_BAR = "hide_bottom_bar";
++  public static final String KEY_CHANNEL_BOTTOM_ACTION = "channel_bottom_action";
++  public static final String KEY_CHANNEL_BOTTOM_BAR_MODE = "channel_bottom_bar_mode";
++  public static final String KEY_DARKEN_DRAWER = "darken_drawer";
++  public static final String KEY_SILENT_MESSAGE = "silent_message";
++  public static final String KEY_CHAT_QUICK_EDIT = "quick_edit";
++  public static final String KEY_CHAT_QUICK_FEATURED = "quick_featured";
++
++  public static final String KEY_ROUND_VIDEOS = "round_videos";
++  public static final String KEY_DISABLE_PROXY_ON_VPN = "disable_proxy_on_vpn";
++  public static final String KEY_AUTO_PAUSE_MEDIA_TYPES = "auto_pause_media_types";
++  public static final String KEY_AUTO_PAUSE_RESUME = "auto_pause_resume_system_playback";
++  public static final String KEY_HEADER_AVATAR = "header_avatar";
++  public static final String KEY_KEEP_ALIVE_SERVICE = "keep_alive_service";
++  private static final String KEY_KEEP_ALIVE_SERVICE_STARTED = "keep_alive_service_started";
++  public static final String KEY_DRAWER_ITEMS = "drawer_items";
++  public static final String KEY_DRAWER_ORDER = "drawer_order";
++
++  public static final int START_WITH_FRONT = 0;
++  public static final int START_WITH_REAR = 1;
++  public static final int START_WITH_ASK = 2;
++
++  public static final int AUTO_PAUSE_MEDIA_VOICE = 1;
++  public static final int AUTO_PAUSE_MEDIA_ROUND = 1 << 1;
++  public static final int AUTO_PAUSE_MEDIA_VIDEO = 1 << 2;
++  public static final int AUTO_PAUSE_MEDIA_ALL =
++    AUTO_PAUSE_MEDIA_VOICE | AUTO_PAUSE_MEDIA_ROUND | AUTO_PAUSE_MEDIA_VIDEO;
++
++  public static final int SIZE_LIMIT_800 = 0;
++  public static final int SIZE_LIMIT_1280 = 1;
++  public static final int SIZE_LIMIT_2560 = 2;
++  public static final int HEADER_TEXT_CHATS = 0;
++  public static final int HEADER_TEXT_MOEX = 1;
++  public static final int HEADER_TEXT_USERNAME = 2;
++  public static final int HEADER_TEXT_NAME = 3;
++
++  public static final int STICKER_SHAPE_DEFAULT = 0;
++  public static final int STICKER_SHAPE_ROUNDED = 1;
++  public static final int STICKER_SHAPE_BUBBLE = 2;
++
++  public static final int STICKER_TIME_OVERLAY = 0;
++  public static final int STICKER_TIME_BELOW = 1;
++  public static final int STICKER_TIME_BESIDE = 2;
++
++  public static final int STICKER_SIZE_MIN = 90;
++  public static final int STICKER_SIZE_MAX = 250;
++  public static final int STICKER_SIZE_STEP = 20;
++  public static final int STICKER_SIZE_DEFAULT = 190;
++
++  public static final int CHANNEL_BOTTOM_ACTION_DISCUSS = 0;
++  public static final int CHANNEL_BOTTOM_ACTION_MUTE = 1;
++  public static final int CHANNEL_BOTTOM_ACTION_DIRECT_MESSAGES = 2;
++
++  public static final int CHANNEL_BOTTOM_BAR_COLLAPSE = 0;
++  public static final int CHANNEL_BOTTOM_BAR_ROUND = 1;
++  public static final int CHANNEL_BOTTOM_BAR_STATIC = 2;
++
++  public static final int DRAWER_ITEM_PROFILE = 1;
++  public static final int DRAWER_ITEM_CONTACTS = 1 << 1;
++  public static final int DRAWER_ITEM_ARCHIVE = 1 << 2;
++  public static final int DRAWER_ITEM_CALLS = 1 << 3;
++  public static final int DRAWER_ITEM_SAVED_MESSAGES = 1 << 4;
++  public static final int DRAWER_ITEM_QR_LOGIN = 1 << 5;
++  public static final int DRAWER_ITEM_MOEX_SETTINGS = 1 << 6;
++  public static final int DRAWER_ITEM_PROXY = 1 << 7;
++  public static final int DRAWER_ITEM_HELP = 1 << 8;
++  public static final int DRAWER_ITEM_NIGHT_MODE = 1 << 9;
++  public static final int DRAWER_ITEM_SETTINGS = 1 << 10;
++  public static final int DRAWER_ITEMS_DEFAULT =
++    DRAWER_ITEM_CONTACTS | DRAWER_ITEM_ARCHIVE | DRAWER_ITEM_CALLS | DRAWER_ITEM_SAVED_MESSAGES |
++    DRAWER_ITEM_PROXY | DRAWER_ITEM_HELP | DRAWER_ITEM_NIGHT_MODE;
++  private static final int[] DRAWER_ORDER_DEFAULT = {
++    DRAWER_ITEM_PROFILE, DRAWER_ITEM_CONTACTS, DRAWER_ITEM_CALLS, DRAWER_ITEM_ARCHIVE, DRAWER_ITEM_SAVED_MESSAGES,
++    DRAWER_ITEM_QR_LOGIN, DRAWER_ITEM_SETTINGS, DRAWER_ITEM_MOEX_SETTINGS, DRAWER_ITEM_PROXY, DRAWER_ITEM_HELP
++  };
++
++  public static boolean disableCameraButton = instance().getBoolean(KEY_DISABLE_CAMERA_BUTTON, false);
++  public static boolean disableRecordButton = instance().getBoolean(KEY_DISABLE_RECORD_BUTTON, false);
++  public static boolean disableCommandsButton = instance().getBoolean(KEY_DISABLE_COMMANDS_BUTTON, false);
++  public static boolean disableSendAsButton = instance().getBoolean(KEY_DISABLE_SEND_AS_BUTTON, false);
++  public static boolean hideStickerTimestamp = instance().getBoolean(KEY_HIDE_STICKER_TIMESTAMP, false);
++  public static boolean allowTestDcLogin = instance().getBoolean(KEY_ALLOW_TEST_DC_LOGIN, false);
++  public static boolean hidePhoneNumber = instance().getBoolean(KEY_HIDE_PHONE_NUMBER, false);
++  public static int stickerShape = instance().getInt(KEY_STICKER_SHAPE, instance().getBoolean(KEY_ROUNDED_STICKERS, false) ? STICKER_SHAPE_ROUNDED : STICKER_SHAPE_DEFAULT);
++  public static int stickerSize = MathUtils.clamp(instance().getInt(KEY_STICKER_SIZE, STICKER_SIZE_DEFAULT), STICKER_SIZE_MIN, STICKER_SIZE_MAX);
++  public static int stickerTimePosition = instance().getInt(KEY_STICKER_TIME_POSITION, STICKER_TIME_OVERLAY);
++  public static boolean hideMessagesBadge = instance().getBoolean(KEY_HIDE_MESSAGES_BADGE, false);
++  public static boolean rememberOptions = instance().getBoolean(KEY_REMEMBER_SEND_OPTIONS, false);
++  public static boolean squareAvatar = instance().getBoolean(KEY_SQUARE_AVATAR, false);
++  public static boolean blurDrawer = instance().getBoolean(KEY_BLUR_DRAWER, false);
++  public static boolean typingInsteadChoosing = instance().getBoolean(KEY_TYPING_INSTEAD_CHOOSING, true);
++  public static boolean disableReactions = instance().getBoolean(KEY_DISABLE_REACTIONS, false);
++  public static int channelBottomAction = instance().getInt(KEY_CHANNEL_BOTTOM_ACTION, CHANNEL_BOTTOM_ACTION_DISCUSS);
++  public static int channelBottomBarMode = instance().getInt(KEY_CHANNEL_BOTTOM_BAR_MODE, instance().getBoolean(KEY_HIDE_BOTTOM_BAR, false) ? CHANNEL_BOTTOM_BAR_ROUND : CHANNEL_BOTTOM_BAR_COLLAPSE);
++  public static boolean darkenDrawer = instance().getBoolean(KEY_DARKEN_DRAWER, false);
++  public static boolean silentMessage = instance().getBoolean(KEY_SILENT_MESSAGE, false);
++  public static boolean quickEdit = instance().getBoolean(KEY_CHAT_QUICK_EDIT, false);
++  public static boolean quickFeatured = instance().getBoolean(KEY_CHAT_QUICK_FEATURED, false);
++  public static boolean disableProxyOnVpn = instance().getBoolean(KEY_DISABLE_PROXY_ON_VPN, false);
++  public static boolean autoPauseResumeSystemPlayback = instance().getBoolean(KEY_AUTO_PAUSE_RESUME, false);
++  public static boolean headerAvatar = instance().getBoolean(KEY_HEADER_AVATAR, false);
++  public static int drawerItems = instance().getInt(KEY_DRAWER_ITEMS, DRAWER_ITEMS_DEFAULT);
++
++  private MoexConfig () {
++    File configDir = new File(AppContext.get().getFilesDir(), "moexconf");
++    if (!configDir.exists() && !configDir.mkdir()) {
++      throw new IllegalStateException("Unable to create working directory");
++    }
++    long ms = SystemClock.uptimeMillis();
++    config = new LevelDB(new File(configDir, "db").getPath(), true, new LevelDB.ErrorHandler() {
++      @Override public boolean onFatalError (LevelDB levelDB, Throwable error) {
++        Tracer.onDatabaseError(error);
++        return true;
++      }
++
++      @Override public void onError (LevelDB levelDB, String message, @Nullable Throwable error) {
++        // Cannot use custom Log, since settings are not yet loaded
++        android.util.Log.e(Log.LOG_TAG, message, error);
++      }
++    });
++    int configVersion = 0;
++    try {
++      configVersion = Math.max(0, config.tryGetInt(KEY_VERSION));
++    } catch (FileNotFoundException ignored) {
++    }
++    if (configVersion > VERSION) {
++      Log.e("Downgrading database version: %d -> %d", configVersion, VERSION);
++      config.putInt(KEY_VERSION, VERSION);
++    }
++    for (int version = configVersion + 1; version <= VERSION; version++) {
++      SharedPreferences.Editor editor = config.edit();
++      editor.putInt(KEY_VERSION, version);
++      editor.apply();
++    }
++    Log.i("Opened database in %dms", SystemClock.uptimeMillis() - ms);
++  }
++
++  public static MoexConfig instance () {
++    if (instance == null) {
++      synchronized (MoexConfig.class) {
++        if (instance == null) {
++          if (hasInstance.getAndSet(true)) throw new AssertionError();
++          instance = new MoexConfig();
++        }
++      }
++    }
++    return instance;
++  }
++
++  public LevelDB edit () {
++    return config.edit();
++  }
++
++  public void remove (String key) {
++    config.remove(key);
++  }
++
++  public void putLong (String key, long value) {
++    config.putLong(key, value);
++  }
++
++  public long getLong (String key, long defValue) {
++    return config.getLong(key, defValue);
++  }
++
++  public void putLongArray (String key, long[] value) {
++    config.putLongArray(key, value);
++  }
++
++  public long[] getLongArray (String key) {
++    return config.getLongArray(key);
++  }
++
++  public void putInt (String key, int value) {
++    config.putInt(key, value);
++  }
++
++  public int getInt (String key, int defValue) {
++    return config.getInt(key, defValue);
++  }
++
++  public void putFloat (String key, float value) {
++    config.putFloat(key, value);
++  }
++
++  public void getFloat (String key, float defValue) {
++    config.getFloat(key, defValue);
++  }
++
++  public void putBoolean (String key, boolean value) {
++    config.putBoolean(key, value);
++  }
++
++  public boolean getBoolean (String key, boolean defValue) {
++    return config.getBoolean(key, defValue);
++  }
++
++  public void putString (String key, @NonNull String value) {
++    config.putString(key, value);
++  }
++
++  public String getString (String key, String defValue) {
++    return config.getString(key, defValue);
++  }
++
++  public boolean containsKey (String key) {
++    return config.contains(key);
++  }
++
++  public LevelDB config () {
++    return config;
++  }
++
++  public interface SettingsChangeListener {
++    void onSettingsChanged (String key, Object newSettings, Object oldSettings);
++  }
++
++  private ReferenceList<SettingsChangeListener> settingsListeners;
++
++  public void addSettingsListener (SettingsChangeListener listener) {
++    if (settingsListeners == null)
++      settingsListeners = new ReferenceList<>();
++    settingsListeners.add(listener);
++  }
++
++  public void removeSettingsListener (SettingsChangeListener listener) {
++    if (settingsListeners != null) {
++      settingsListeners.remove(listener);
++    }
++  }
++
++  private void notifyClientListeners (String key, Object newSettings, Object oldSettings) {
++    if (settingsListeners != null) {
++      for (SettingsChangeListener listener : settingsListeners) {
++        listener.onSettingsChanged(key, newSettings, oldSettings);
++      }
++    }
++  }
++
++  public void toggleDisableCameraButton () {
++    putBoolean(KEY_DISABLE_CAMERA_BUTTON, disableCameraButton ^= true);
++    notifyClientListeners(KEY_DISABLE_CAMERA_BUTTON, disableCameraButton, !disableCameraButton);
++  }
++
++  public void toggleDisableRecordButton () {
++    putBoolean(KEY_DISABLE_RECORD_BUTTON, disableRecordButton ^= true);
++    notifyClientListeners(KEY_DISABLE_RECORD_BUTTON, disableRecordButton, !disableRecordButton);
++  }
++
++  public void toggleDisableCommandsButton () {
++    putBoolean(KEY_DISABLE_COMMANDS_BUTTON, disableCommandsButton ^= true);
++    notifyClientListeners(KEY_DISABLE_COMMANDS_BUTTON, disableCommandsButton, !disableCommandsButton);
++  }
++
++  public void toggleDisableStickerTimestamp () {
++    putBoolean(KEY_HIDE_STICKER_TIMESTAMP, hideStickerTimestamp ^= true);
++    notifyClientListeners(KEY_HIDE_STICKER_TIMESTAMP, hideStickerTimestamp, !hideStickerTimestamp);
++  }
++
++  public void toggleAllowTestDcLogin () {
++    putBoolean(KEY_ALLOW_TEST_DC_LOGIN, allowTestDcLogin ^= true);
++  }
++
++  public void toggleHidePhoneNumber () {
++    putBoolean(KEY_HIDE_PHONE_NUMBER, hidePhoneNumber ^= true);
++    notifyClientListeners(KEY_HIDE_PHONE_NUMBER, !hidePhoneNumber, hidePhoneNumber);
++  }
++
++  public void toggleDisableSendAsButton () {
++    putBoolean(KEY_DISABLE_SEND_AS_BUTTON, disableSendAsButton ^= true);
++    notifyClientListeners(KEY_DISABLE_SEND_AS_BUTTON, disableSendAsButton, !disableSendAsButton);
++  }
++
++  public void setStickerShape (int shape) {
++    if (stickerShape != shape) {
++      stickerShape = shape;
++      remove(KEY_ROUNDED_STICKERS);
++      putInt(KEY_STICKER_SHAPE, shape);
++      notifyClientListeners(KEY_STICKER_SHAPE, null, null);
++    }
++  }
++
++  public void setStickerSize (int size) {
++    if (stickerSize != size) {
++      stickerSize = size;
++      if (size == STICKER_SIZE_DEFAULT) {
++        remove(KEY_STICKER_SIZE);
++      } else {
++        putInt(KEY_STICKER_SIZE, size);
++      }
++      notifyClientListeners(KEY_STICKER_SIZE, null, null);
++    }
++  }
++
++  public void setStickerTimePosition (int position) {
++    if (stickerTimePosition != position) {
++      stickerTimePosition = position;
++      if (position == STICKER_TIME_OVERLAY) {
++        remove(KEY_STICKER_TIME_POSITION);
++      } else {
++        putInt(KEY_STICKER_TIME_POSITION, position);
++      }
++      notifyClientListeners(KEY_STICKER_TIME_POSITION, null, null);
++    }
++  }
++
++  public void toggleHideMessagesBadge () {
++    putBoolean(KEY_HIDE_MESSAGES_BADGE, hideMessagesBadge ^= true);
++  }
++
++  public int getSizeLimit () {
++    return getInt(KEY_CHANGE_SIZE_LIMIT, SIZE_LIMIT_1280);
++  }
++
++  public void setSizeLimit (int size) {
++    if (size == SIZE_LIMIT_1280) {
++      remove(KEY_CHANGE_SIZE_LIMIT);
++    } else {
++      putInt(KEY_CHANGE_SIZE_LIMIT, size);
++    }
++  }
++
++  public void toggleRememberSendOptions () {
++    putBoolean(KEY_REMEMBER_SEND_OPTIONS, rememberOptions ^= true);
++  }
++
++  public void SendAsCopy (boolean state) {
++    putBoolean(KEY_REMEMBER_SEND_OPTIONS_AUTHOR, state);
++  }
++
++  public Boolean getAuthorState () {
++    return getBoolean(KEY_REMEMBER_SEND_OPTIONS_AUTHOR, false);
++  }
++
++  public void SendWithoutCaption (boolean state) {
++    putBoolean(KEY_REMEMBER_SEND_OPTIONS_CAPTIONS, state);
++  }
++
++  public Boolean getCaptionState () {
++    return getBoolean(KEY_REMEMBER_SEND_OPTIONS_CAPTIONS, false);
++  }
++
++  public void SendSilent (boolean state) {
++    putBoolean(KEY_REMEMBER_SEND_OPTIONS_SOUND, state);
++  }
++
++  public Boolean getSilentState () {
++    return getBoolean(KEY_REMEMBER_SEND_OPTIONS_SOUND, false);
++  }
++
++  public void toggleSquareAvatar () {
++    putBoolean(KEY_SQUARE_AVATAR, squareAvatar ^= true);
++  }
++
++  public void toggleBlurDrawer () {
++    putBoolean(KEY_BLUR_DRAWER, blurDrawer ^= true);
++    notifyClientListeners(KEY_BLUR_DRAWER, !blurDrawer, blurDrawer);
++  }
++
++  public int getHeaderText () {
++    return getInt(KEY_CHANGE_HEADER_TEXT, HEADER_TEXT_MOEX);
++  }
++
++  public void setHeaderText (int mode) {
++    int oldState = getHeaderText();
++    if (mode == HEADER_TEXT_MOEX) {
++      remove(KEY_CHANGE_HEADER_TEXT);
++    } else {
++      putInt(KEY_CHANGE_HEADER_TEXT, mode);
++    }
++    notifyClientListeners(KEY_CHANGE_HEADER_TEXT, mode, oldState);
++  }
++
++  public void toggleTypingInsteadChoosing () {
++    putBoolean(KEY_TYPING_INSTEAD_CHOOSING, typingInsteadChoosing ^= true);
++  }
++
++  public void toggleDisableReactions () {
++    putBoolean(KEY_DISABLE_REACTIONS, disableReactions ^= true);
++  }
++
++  public void setChannelBottomAction (int action) {
++    if (channelBottomAction != action) {
++      channelBottomAction = action;
++      if (action == CHANNEL_BOTTOM_ACTION_DISCUSS) {
++        remove(KEY_CHANNEL_BOTTOM_ACTION);
++      } else {
++        putInt(KEY_CHANNEL_BOTTOM_ACTION, action);
++      }
++      notifyClientListeners(KEY_CHANNEL_BOTTOM_ACTION, null, null);
++    }
++  }
++
++  public void setChannelBottomBarMode (int mode) {
++    if (channelBottomBarMode != mode) {
++      channelBottomBarMode = mode;
++      remove(KEY_HIDE_BOTTOM_BAR);
++      if (mode == CHANNEL_BOTTOM_BAR_COLLAPSE) {
++        remove(KEY_CHANNEL_BOTTOM_BAR_MODE);
++      } else {
++        putInt(KEY_CHANNEL_BOTTOM_BAR_MODE, mode);
++      }
++      notifyClientListeners(KEY_CHANNEL_BOTTOM_BAR_MODE, null, null);
++    }
++  }
++
++  public void toggleDarkenDrawer () {
++    putBoolean(KEY_DARKEN_DRAWER, darkenDrawer ^= true);
++  }
++
++  public void toggleSilentMessage () {
++    putBoolean(KEY_SILENT_MESSAGE, silentMessage ^= true);
++  }
++
++  public void toggleQuickEdit () {
++    putBoolean(KEY_CHAT_QUICK_EDIT, quickEdit ^= true);
++  }
++
++  public void toggleQuickFeatured () {
++    putBoolean(KEY_CHAT_QUICK_FEATURED, quickFeatured ^= true);
++  }
++
++  public int getRoundVideos () {
++    return getInt(KEY_ROUND_VIDEOS, Settings.instance().startRoundWithRear() ? START_WITH_REAR : START_WITH_FRONT);
++  }
++
++  public void setRoundVideos (int value) {
++    putInt(KEY_ROUND_VIDEOS, value);
++  }
++
++  public void toggleDisableProxyOnVpn () {
++    putBoolean(KEY_DISABLE_PROXY_ON_VPN, disableProxyOnVpn ^= true);
++    notifyClientListeners(KEY_DISABLE_PROXY_ON_VPN, disableProxyOnVpn, !disableProxyOnVpn);
++  }
++
++  public static boolean shouldBypassProxyForVpn () {
++    return disableProxyOnVpn && SystemUtils.isVpnActive();
++  }
++
++  /**
++   * @return the user's background connection choice, or {@code null} until they pick one
++   */
++  public @Nullable Boolean getKeepAliveService () {
++    return containsKey(KEY_KEEP_ALIVE_SERVICE) ? getBoolean(KEY_KEEP_ALIVE_SERVICE, false) : null;
++  }
++
++  public void setKeepAliveService (boolean enabled) {
++    putBoolean(KEY_KEEP_ALIVE_SERVICE, enabled);
++  }
++
++  public boolean wasKeepAliveServiceStarted () {
++    return getBoolean(KEY_KEEP_ALIVE_SERVICE_STARTED, false);
++  }
++
++  public void setKeepAliveServiceStarted (boolean started) {
++    if (started) {
++      putBoolean(KEY_KEEP_ALIVE_SERVICE_STARTED, true);
++    } else {
++      remove(KEY_KEEP_ALIVE_SERVICE_STARTED);
++    }
++  }
++
++  public int getAutoPauseMediaTypes () {
++    return getInt(KEY_AUTO_PAUSE_MEDIA_TYPES, 0);
++  }
++
++  public void setAutoPauseMediaTypes (int flags) {
++    putInt(KEY_AUTO_PAUSE_MEDIA_TYPES, flags);
++  }
++
++  public static boolean shouldAutoPauseFor (int mediaType) {
++    return (instance().getAutoPauseMediaTypes() & mediaType) != 0;
++  }
++
++  public void setAutoPauseResumeSystemPlayback (boolean value) {
++    autoPauseResumeSystemPlayback = value;
++    putBoolean(KEY_AUTO_PAUSE_RESUME, value);
++  }
++
++  public void toggleHeaderAvatar () {
++    putBoolean(KEY_HEADER_AVATAR, headerAvatar ^= true);
++    notifyClientListeners(KEY_HEADER_AVATAR, headerAvatar, !headerAvatar);
++  }
++
++  public static boolean isDrawerItemVisible (int item) {
++    return item == DRAWER_ITEM_SETTINGS || (drawerItems & item) != 0;
++  }
++
++  public int[] getDrawerOrder () {
++    int[] order = config.getIntArray(KEY_DRAWER_ORDER);
++    return order != null ? mergeDrawerOrder(order, DRAWER_ORDER_DEFAULT) : DRAWER_ORDER_DEFAULT.clone();
++  }
++
++  public void setDrawerOrder (int[] order) {
++    int[] newOrder = mergeDrawerOrder(order, getDrawerOrder());
++    if (Arrays.equals(newOrder, DRAWER_ORDER_DEFAULT)) {
++      remove(KEY_DRAWER_ORDER);
++    } else {
++      config.putIntArray(KEY_DRAWER_ORDER, newOrder);
++    }
++    notifyClientListeners(KEY_DRAWER_ORDER, newOrder, null);
++  }
++
++  private static int[] mergeDrawerOrder (int[] order, int[] reference) {
++    List<Integer> referenceItems = new ArrayList<>(reference.length);
++    for (int item : reference) {
++      referenceItems.add(item);
++    }
++    List<Integer> items = new ArrayList<>(reference.length);
++    for (int item : order) {
++      if (referenceItems.contains(item) && !items.contains(item)) {
++        items.add(item);
++      }
++    }
++    for (int i = 0; i < reference.length; i++) {
++      if (!items.contains(reference[i])) {
++        items.add(Math.min(i, items.size()), reference[i]);
++      }
++    }
++    int[] result = new int[items.size()];
++    for (int i = 0; i < result.length; i++) {
++      result[i] = items.get(i);
++    }
++    return result;
++  }
++
++  public void toggleDrawerItem (int item) {
++    int oldItems = drawerItems;
++    drawerItems ^= item;
++    if (drawerItems == DRAWER_ITEMS_DEFAULT) {
++      remove(KEY_DRAWER_ITEMS);
++    } else {
++      putInt(KEY_DRAWER_ITEMS, drawerItems);
++    }
++    notifyClientListeners(KEY_DRAWER_ITEMS, drawerItems, oldItems);
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/ui/DownloadsController.java b/app/src/main/java/moe/kirao/mgx/ui/DownloadsController.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/ui/DownloadsController.java
+@@ -0,0 +1,383 @@
++/*
++ * This file is created under moeGramX project development under GPLv3 license.
++ * Copyright © Kira Roubin (jplie), 2026 (kira@kirao.cat)
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program. If not, see <https://www.gnu.org/licenses/>.
++ *
++ */
++package moe.kirao.mgx.ui;
++
++import android.content.Context;
++import android.view.View;
++
++import androidx.annotation.Nullable;
++import androidx.collection.SparseArrayCompat;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.data.InlineResult;
++import org.thunderdog.challegram.data.InlineResultCommon;
++import org.thunderdog.challegram.telegram.DownloadsListUpdateListener;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.telegram.TdlibUi;
++import org.thunderdog.challegram.tool.Views;
++import org.thunderdog.challegram.ui.ListItem;
++import org.thunderdog.challegram.ui.RecyclerViewController;
++import org.thunderdog.challegram.ui.SettingsAdapter;
++import org.thunderdog.challegram.v.CustomRecyclerView;
++import org.thunderdog.challegram.widget.ScalableTextView;
++
++import java.util.ArrayList;
++import java.util.Collections;
++
++import me.vkryl.core.StringUtils;
++import tgx.td.Td;
++
++public class DownloadsController extends RecyclerViewController<Void> implements View.OnClickListener, View.OnLongClickListener, DownloadsListUpdateListener {
++  private static final int PAGE_SIZE = 100;
++  private static final int ACTIVE_HEADER_POSITION = 1;
++
++  private final ArrayList<TdApi.FileDownload> active = new ArrayList<>();
++  private final ArrayList<TdApi.FileDownload> completed = new ArrayList<>();
++  private final SparseArrayCompat<InlineResult<?>> results = new SparseArrayCompat<>();
++
++  private SettingsAdapter adapter;
++  private boolean isLoaded;
++
++  public DownloadsController (Context context, Tdlib tdlib) {
++    super(context, tdlib);
++  }
++
++  @Override
++  public int getId () {
++    return R.id.controller_downloads;
++  }
++
++  @Override
++  public CharSequence getName () {
++    return Lang.getString(R.string.Downloads);
++  }
++
++  @Override
++  protected void onCreateView (Context context, CustomRecyclerView recyclerView) {
++    adapter = new SettingsAdapter(this) {
++      @Override
++      protected void setButtonText (ListItem item, ScalableTextView view, boolean isUpdate) {
++        CharSequence text = Lang.uppercase(Lang.getString(item.getIntValue()));
++        if (isUpdate) {
++          view.replaceText(text);
++        } else {
++          Views.setMediumText(view, text);
++        }
++      }
++    };
++    buildCells();
++    recyclerView.setAdapter(adapter);
++    tdlib.listeners().subscribeToDownloadsListUpdates(this);
++    load("");
++  }
++
++  @Override
++  public void destroy () {
++    super.destroy();
++    tdlib.listeners().unsubscribeFromDownloadsListUpdates(this);
++  }
++
++  private void load (String offset) {
++    tdlib.send(new TdApi.SearchFileDownloads("", false, false, offset, PAGE_SIZE), (found, error) -> runOnUiThreadOptional(() -> {
++      if (found != null) {
++        for (TdApi.FileDownload download : found.files) {
++          addDownload(download, false);
++        }
++        if (found.files.length > 0 && !StringUtils.isEmpty(found.nextOffset)) {
++          load(found.nextOffset);
++          return;
++        }
++      }
++      Collections.sort(completed, (a, b) -> Integer.compare(b.completeDate, a.completeDate));
++      isLoaded = true;
++      buildCells();
++    }));
++  }
++
++  private void addDownload (TdApi.FileDownload download, boolean atTop) {
++    if (download.message == null) {
++      removeDownload(download.fileId);
++      return;
++    }
++    InlineResult<?> result;
++    if (download.message.content.getConstructor() == TdApi.MessageVideo.CONSTRUCTOR) {
++      TdApi.Video video = ((TdApi.MessageVideo) download.message.content).video;
++      TdApi.Document document = new TdApi.Document(StringUtils.isEmpty(video.fileName) ? Lang.getString(R.string.Video) : video.fileName, video.mimeType, video.minithumbnail, video.thumbnail, video.video);
++      result = new InlineResultCommon(context, tdlib, download.message, document).setMessage(download.message);
++    } else {
++      result = InlineResult.valueOf(context, tdlib, download.message);
++      if (result instanceof InlineResultCommon && Td.isAudio(download.message.content)) {
++        ((InlineResultCommon) result).setIsTrack(false);
++      }
++    }
++    if (result == null) {
++      removeDownload(download.fileId);
++      return;
++    }
++    ArrayList<TdApi.FileDownload> list = download.completeDate != 0 ? completed : active;
++    TdApi.FileDownload previous = findDownload(download.fileId);
++    int previousIndex = list.indexOf(previous);
++    if (previousIndex != -1) {
++      list.set(previousIndex, download);
++      results.put(download.fileId, result);
++      if (isLoaded) {
++        int position = adapter.indexOfViewByIdAndValue(R.id.btn_file, download.fileId);
++        adapter.setItem(position, newDownloadItem(download));
++        updatePauseAllButton();
++      }
++      return;
++    }
++    if (previous != null) {
++      removeDownload(download.fileId);
++    }
++    results.put(download.fileId, result);
++    if (atTop) {
++      list.add(0, download);
++    } else {
++      list.add(download);
++    }
++    if (isLoaded) {
++      if (results.size() == 1) {
++        adapter.removeItem(adapter.getItemCount() - 1);
++      }
++      ListItem item = newDownloadItem(download);
++      if (list == active && active.size() == 1) {
++        adapter.addItems(ACTIVE_HEADER_POSITION, newSectionHeader(false), new ListItem(ListItem.TYPE_SHADOW_TOP), item, new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++      } else {
++        int header = list == active ? ACTIVE_HEADER_POSITION : adapter.indexOfViewById(R.id.btn_clearRecentDownloads);
++        adapter.addItem(header + 2, item);
++      }
++      updatePauseAllButton();
++    }
++  }
++
++  private void removeDownload (int fileId) {
++    TdApi.FileDownload download = findDownload(fileId);
++    if (download == null) return;
++    ArrayList<TdApi.FileDownload> list = download.completeDate != 0 ? completed : active;
++    list.remove(download);
++    results.remove(fileId);
++    if (isLoaded) {
++      if (list == active && active.isEmpty()) {
++        adapter.removeRange(ACTIVE_HEADER_POSITION, 4);
++      } else {
++        adapter.removeItem(adapter.indexOfViewByIdAndValue(R.id.btn_file, fileId));
++      }
++      if (results.size() == 0) {
++        adapter.addItem(adapter.getItemCount(), newEmptyItem());
++      }
++      updatePauseAllButton();
++    }
++  }
++
++  private @Nullable TdApi.FileDownload findDownload (int fileId) {
++    for (TdApi.FileDownload download : active) {
++      if (download.fileId == fileId) {
++        return download;
++      }
++    }
++    for (TdApi.FileDownload download : completed) {
++      if (download.fileId == fileId) {
++        return download;
++      }
++    }
++    return null;
++  }
++
++  private boolean hasRunningDownloads () {
++    for (TdApi.FileDownload download : active) {
++      if (!download.isPaused) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  private void buildCells () {
++    ArrayList<ListItem> items = new ArrayList<>();
++    if (!isLoaded) {
++      items.add(new ListItem(ListItem.TYPE_PROGRESS));
++    } else {
++      items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
++      if (!active.isEmpty()) {
++        addSection(items, active, false);
++      }
++      addSection(items, completed, true);
++      if (results.size() == 0) {
++        items.add(newEmptyItem());
++      }
++    }
++    adapter.setItems(items, false);
++  }
++
++  private ListItem newDownloadItem (TdApi.FileDownload download) {
++    return new ListItem(ListItem.TYPE_CUSTOM_INLINE, R.id.btn_file).setIntValue(download.fileId).setData(results.get(download.fileId));
++  }
++
++  private ListItem newEmptyItem () {
++    return new ListItem(ListItem.TYPE_EMPTY, 0, 0, R.string.NoDownloadFilesFound);
++  }
++
++  private ListItem newSectionHeader (boolean isCompleted) {
++    return isCompleted
++      ? new ListItem(ListItem.TYPE_HEADER_WITH_TEXT_BUTTON, R.id.btn_clearRecentDownloads, 0, R.string.RecentlyDownloaded).setIntValue(R.string.Clear)
++      : new ListItem(ListItem.TYPE_HEADER_WITH_TEXT_BUTTON, R.id.btn_pauseAllDownloads, 0, R.string.DownloadsActive).setIntValue(hasRunningDownloads() ? R.string.PauseAll : R.string.ResumeAll);
++  }
++
++  private void addSection (ArrayList<ListItem> items, ArrayList<TdApi.FileDownload> downloads, boolean isCompleted) {
++    items.add(newSectionHeader(isCompleted));
++    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++    for (TdApi.FileDownload download : downloads) {
++      items.add(newDownloadItem(download));
++    }
++    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++  }
++
++  private void updatePauseAllButton () {
++    if (active.isEmpty()) {
++      return;
++    }
++    ListItem header = adapter.getItem(ACTIVE_HEADER_POSITION);
++    int buttonRes = hasRunningDownloads() ? R.string.PauseAll : R.string.ResumeAll;
++    if (header != null && header.getIntValue() != buttonRes) {
++      header.setIntValue(buttonRes);
++      adapter.updateValuedSettingByPosition(ACTIVE_HEADER_POSITION);
++    }
++  }
++
++  @Override
++  public void onClick (View v) {
++    if (v.getId() == R.id.btn_pauseAllDownloads) {
++      if (hasRunningDownloads()) {
++        for (TdApi.FileDownload download : active) {
++          if (!download.isPaused) {
++            tdlib.files().pauseDownloadByUser(download);
++          }
++        }
++        tdlib.client().send(new TdApi.ToggleAllDownloadsArePaused(true), tdlib.silentHandler());
++      } else {
++        for (TdApi.FileDownload download : active) {
++          if (download.isPaused) {
++            tdlib.files().resumeDownloadByUser(download);
++          }
++        }
++        tdlib.client().send(new TdApi.ToggleAllDownloadsArePaused(false), tdlib.silentHandler());
++      }
++    } else if (v.getId() == R.id.btn_clearRecentDownloads) {
++      if (completed.isEmpty()) {
++        return;
++      }
++      showOptions(null, new int[] {R.id.btn_clearRecentDownloads, R.id.btn_cancel}, new String[] {Lang.getString(R.string.ClearDownloadsList), Lang.getString(R.string.Cancel)}, new int[] {OptionColor.RED, OptionColor.NORMAL}, new int[] {R.drawable.baseline_clear_all_24, R.drawable.baseline_cancel_24}, (itemView, id) -> {
++        if (id == R.id.btn_clearRecentDownloads) {
++          tdlib.client().send(new TdApi.RemoveAllFilesFromDownloads(false, true, false), tdlib.silentHandler());
++        }
++        return true;
++      });
++    } else if (v.getId() == R.id.btn_file) {
++      ListItem item = (ListItem) v.getTag();
++      TdApi.FileDownload download = findDownload(item.getIntValue());
++      InlineResult<?> result = results.get(item.getIntValue());
++      if (download == null || result == null) {
++        return;
++      }
++      if (download.completeDate == 0) {
++        if (download.isPaused) {
++          tdlib.files().resumeDownloadByUser(download);
++        } else {
++          tdlib.files().pauseDownloadByUser(download);
++        }
++      } else if (result.getType() == InlineResult.TYPE_AUDIO) {
++        tdlib.context().player().playPauseMessage(tdlib, result.getMessage(), null);
++      } else {
++        ((InlineResultCommon) result).performClick(v);
++      }
++    }
++  }
++
++  @Override
++  public boolean onLongClick (View v) {
++    if (v.getId() != R.id.btn_file) {
++      return false;
++    }
++    ListItem item = (ListItem) v.getTag();
++    TdApi.FileDownload download = findDownload(item.getIntValue());
++    if (download == null) {
++      return false;
++    }
++    showOptions(null,
++      new int[] {R.id.btn_showInChat, R.id.btn_removeFromDownloads, R.id.btn_deleteFile},
++      new String[] {Lang.getString(R.string.ShowInChat), Lang.getString(R.string.RemoveFromDownloads), Lang.getString(R.string.DeleteFromCache)},
++      new int[] {OptionColor.NORMAL, OptionColor.NORMAL, OptionColor.RED},
++      new int[] {R.drawable.baseline_visibility_24, R.drawable.baseline_remove_circle_24, R.drawable.baseline_delete_24},
++      (itemView, id) -> {
++        if (id == R.id.btn_showInChat) {
++          tdlib.ui().openMessage(this, download.message, new TdlibUi.UrlOpenParameters().tooltip(context().tooltipManager().builder(v)));
++        } else if (id == R.id.btn_removeFromDownloads || id == R.id.btn_deleteFile) {
++          if (download.completeDate == 0 && !download.isPaused) {
++            tdlib.files().pauseDownloadByUser(download);
++          }
++          if (id == R.id.btn_deleteFile) {
++            tdlib.context().player().stopPlaybackIfPlaying(download.fileId);
++          }
++          tdlib.client().send(new TdApi.RemoveFileFromDownloads(download.fileId, id == R.id.btn_deleteFile), tdlib.silentHandler());
++        }
++        return true;
++      });
++    return true;
++  }
++
++  @Override
++  public void updateFileAddedToDownloads (TdApi.FileDownload fileDownload, TdApi.DownloadedFileCounts counts) {
++    runOnUiThreadOptional(() -> addDownload(fileDownload, true));
++  }
++
++  @Override
++  public void updateFileDownload (int fileId, int completeDate, boolean isPaused, TdApi.DownloadedFileCounts counts) {
++    runOnUiThreadOptional(() -> {
++      TdApi.FileDownload download = findDownload(fileId);
++      if (download == null) {
++        return;
++      }
++      boolean completedNow = download.completeDate == 0 && completeDate != 0;
++      boolean pauseChanged = download.isPaused != isPaused;
++      if (completedNow) {
++        active.remove(download);
++        completed.add(0, download);
++      }
++      download.completeDate = completeDate;
++      download.isPaused = isPaused;
++      if (!isLoaded) {
++        return;
++      }
++      if (completedNow) {
++        int position = adapter.indexOfViewByIdAndValue(R.id.btn_file, fileId);
++        int completedHeader = adapter.indexOfViewById(R.id.btn_clearRecentDownloads);
++        adapter.moveItem(position, completedHeader + 1);
++        if (active.isEmpty()) {
++          adapter.removeRange(ACTIVE_HEADER_POSITION, 3);
++        }
++      }
++      if (completedNow || (completeDate == 0 && pauseChanged)) {
++        updatePauseAllButton();
++      }
++    });
++  }
++
++  @Override
++  public void updateFileRemovedFromDownloads (int fileId, TdApi.DownloadedFileCounts counts) {
++    runOnUiThreadOptional(() -> removeDownload(fileId));
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/ui/MessageDetailsController.java b/app/src/main/java/moe/kirao/mgx/ui/MessageDetailsController.java
+new file mode 100755
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/ui/MessageDetailsController.java
+@@ -0,0 +1,656 @@
++/*
++ * This file is created under moeGramX project development under GPLv3 license.
++ * Copyright © Kira Roubin (jplie), 2024 (kirao@kiri.su)
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program. If not, see <https://www.gnu.org/licenses/>.
++ *
++ */
++package moe.kirao.mgx.ui;
++
++import android.annotation.SuppressLint;
++import android.content.Context;
++import android.content.Intent;
++import android.graphics.BitmapFactory;
++import android.text.format.DateUtils;
++import android.text.format.Formatter;
++import android.view.View;
++import android.widget.LinearLayout;
++
++import androidx.annotation.Nullable;
++import androidx.annotation.StringRes;
++
++import com.google.gson.ExclusionStrategy;
++import com.google.gson.FieldAttributes;
++import com.google.gson.Gson;
++import com.google.gson.GsonBuilder;
++
++import org.drinkless.tdlib.TdApi;
++import org.jetbrains.annotations.NotNull;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.U;
++import org.thunderdog.challegram.component.base.SettingView;
++import org.thunderdog.challegram.core.Background;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.data.TGMessage;
++import org.thunderdog.challegram.data.ThreadInfo;
++import org.thunderdog.challegram.navigation.HeaderView;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.telegram.TdlibUi;
++import org.thunderdog.challegram.theme.ColorId;
++import org.thunderdog.challegram.tool.Screen;
++import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.ui.ListItem;
++import org.thunderdog.challegram.ui.RecyclerViewController;
++import org.thunderdog.challegram.ui.SettingsAdapter;
++import org.thunderdog.challegram.ui.TextController;
++import org.thunderdog.challegram.util.StringList;
++import org.thunderdog.challegram.v.CustomRecyclerView;
++
++import tgx.td.MessageId;
++
++import java.util.ArrayList;
++import java.util.Set;
++import java.util.concurrent.TimeUnit;
++
++import me.vkryl.core.StringUtils;
++import me.vkryl.core.collection.IntList;
++import me.vkryl.core.lambda.RunnableData;
++import moe.kirao.mgx.utils.ChatUtils;
++import moe.kirao.mgx.utils.SystemUtils;
++
++public class MessageDetailsController extends RecyclerViewController<MessageDetailsController.Args> implements View.OnClickListener {
++  private static final Set<String> SKIPPED_FIELDS = Set.of(
++    "outline", "data", "waveform", "minithumbnail", "id", "uniqueId", "remote"
++  );
++
++  public static final Gson gson = new GsonBuilder().addSerializationExclusionStrategy(new ExclusionStrategy() {
++    @Override
++    public boolean shouldSkipField (FieldAttributes f) {
++      return SKIPPED_FIELDS.contains(f.getName());
++    }
++
++    @Override
++    public boolean shouldSkipClass (Class<?> clazz) {
++      return false;
++    }
++  }).setPrettyPrinting().create();
++
++  public static class Args {
++    public final TdApi.Message msg;
++    public final ThreadInfo messageThread;
++
++    public Args (TGMessage msg, ThreadInfo messageThread) {
++      this.msg = msg.getMessage();
++      this.messageThread = messageThread;
++    }
++  }
++
++  private final Args args;
++  private SettingsAdapter adapter;
++  private ContentInfo contentInfo;
++
++  public MessageDetailsController (Context context, Tdlib tdlib, Args args) {
++    super(context, tdlib);
++    this.args = args;
++  }
++
++  @Override
++  public int getId () {
++    return R.id.controller_details;
++  }
++
++  @Override
++  protected int getMenuId () {
++    return R.id.menu_btn_view;
++  }
++
++  @Override
++  public void fillMenuItems (int id, HeaderView header, LinearLayout menu) {
++    if (id == R.id.menu_btn_view) {
++      header.addButton(menu, R.id.menu_btn_view, R.drawable.baseline_text_search_variant_24, ColorId.headerIcon, this, Screen.dp(52f));
++    }
++  }
++
++  @Override
++  public void onMenuItemPressed (int id, View view) {
++    if (id == R.id.menu_btn_view) {
++      TextController c = new TextController(context, tdlib);
++      c.setArguments(TextController.Arguments.fromRawText("JSON", gson.toJson(args.msg), "text/plain"));
++      navigateTo(c);
++    }
++  }
++
++  @Override
++  public CharSequence getName () {
++    return Lang.getString(R.string.MsgDetails);
++  }
++
++  private record ContentInfo(String text, String path, String formattedSize, String mime,
++                             String name, String resolution, String duration, String bitrate,
++                             String emoji, String packId, String storyId, String songName,
++                             String performer, String platform, String dcName) {
++  }
++
++  @SuppressLint("SwitchIntDef")
++  private ContentInfo buildContentInfo (boolean probeFiles) {
++    TdApi.Message msg = args.msg;
++    String text = "", path = "", formattedSize = "", mime = "", name = "";
++    String resolution = "", duration = "", bitrate = "", emoji = "", platform = "";
++    String packId = "", storyId = "", songName = "", performer = "", dcName = "";
++
++    switch (msg.content.getConstructor()) {
++      case TdApi.MessageText.CONSTRUCTOR: {
++        text = ((TdApi.MessageText) msg.content).text.text;
++        break;
++      }
++      case TdApi.MessagePhoto.CONSTRUCTOR: {
++        TdApi.MessagePhoto messagePhoto = (TdApi.MessagePhoto) msg.content;
++        TdApi.PhotoSize[] sizes = messagePhoto.photo.sizes;
++        TdApi.PhotoSize photoSize = sizes[sizes.length - 1];
++        TdApi.File file = photoSize.photo;
++        text = messagePhoto.caption.text;
++        path = file.local.path;
++        formattedSize = formatSize(file.expectedSize);
++        mime = U.resolveMimeType(file.local.path);
++        resolution = photoSize.width + "x" + photoSize.height;
++        if (probeFiles) {
++          platform = SystemUtils.identifyFileHeader(path, 64);
++        }
++        int dcId = SystemUtils.getDcIdFromRemoteId(sizes[0].photo.remote.id);
++        dcName = dcId != 0 ? "DC" + dcId + ", " + ChatUtils.getDCName(dcId) : "";
++        break;
++      }
++      case TdApi.MessageDocument.CONSTRUCTOR: {
++        TdApi.MessageDocument messageDocument = (TdApi.MessageDocument) msg.content;
++        TdApi.Document document = messageDocument.document;
++        text = messageDocument.caption.text;
++        path = document.document.local.path;
++        formattedSize = formatSize(document.document.size);
++        mime = document.mimeType;
++        name = document.fileName;
++        if (probeFiles) {
++          U.MediaMetadata meta = U.getMediaMetadata(document.document.local.path);
++          resolution = meta != null ? meta.width + "x" + meta.height : getDocumentRes(document.document.local.path);
++        }
++        break;
++      }
++      case TdApi.MessageVideo.CONSTRUCTOR: {
++        TdApi.MessageVideo messageVideo = (TdApi.MessageVideo) msg.content;
++        TdApi.Video video = messageVideo.video;
++        text = messageVideo.caption.text;
++        path = video.video.local.path;
++        formattedSize = formatSize(video.video.expectedSize);
++        mime = video.mimeType;
++        name = video.fileName;
++        resolution = video.width + "x" + video.height;
++        duration = video.duration != 0 ? DateUtils.formatElapsedTime(video.duration) : "";
++        U.MediaMetadata meta = probeFiles ? U.getMediaMetadata(video.video.local.path) : null;
++        bitrate = meta != null ? meta.bitrate / 1000 + " Kbps" : video.duration != 0 ? video.video.expectedSize / video.duration * 8 / 1000 + " Kbps" : "";
++        break;
++      }
++      case TdApi.MessageSticker.CONSTRUCTOR: {
++        TdApi.Sticker sticker = ((TdApi.MessageSticker) msg.content).sticker;
++        path = sticker.sticker.local.path;
++        formattedSize = formatSize(sticker.sticker.expectedSize);
++        mime = U.resolveMimeType(sticker.sticker.local.path);
++        resolution = sticker.width + "x" + sticker.height;
++        emoji = sticker.emoji;
++        packId = String.valueOf(sticker.setId);
++        break;
++      }
++      case TdApi.MessageAudio.CONSTRUCTOR: {
++        TdApi.MessageAudio messageAudio = (TdApi.MessageAudio) msg.content;
++        TdApi.Audio audio = messageAudio.audio;
++        U.MediaMetadata meta = probeFiles ? U.getMediaMetadata(audio.audio.local.path) : null;
++        text = messageAudio.caption.text;
++        path = audio.audio.local.path;
++        formattedSize = formatSize(audio.audio.expectedSize);
++        mime = audio.mimeType;
++        name = audio.fileName;
++        songName = meta != null ? meta.title : audio.title;
++        performer = meta != null ? meta.performer : audio.performer;
++        duration = audio.duration != 0 ? DateUtils.formatElapsedTime(audio.duration) : "";
++        bitrate = meta != null ? meta.bitrate / 1000 + " Kbps" : audio.duration != 0 ? audio.audio.expectedSize / audio.duration * 8 / 1000 + " Kbps" : "";
++        break;
++      }
++      case TdApi.MessageAnimation.CONSTRUCTOR: {
++        TdApi.MessageAnimation messageAnimation = (TdApi.MessageAnimation) msg.content;
++        TdApi.Animation animation = messageAnimation.animation;
++        text = messageAnimation.caption.text;
++        path = animation.animation.local.path;
++        formattedSize = formatSize(animation.animation.expectedSize);
++        mime = animation.mimeType;
++        name = animation.fileName;
++        duration = DateUtils.formatElapsedTime(animation.duration);
++        resolution = animation.width + "x" + animation.height;
++        break;
++      }
++      case TdApi.MessageVoiceNote.CONSTRUCTOR: {
++        TdApi.MessageVoiceNote messageVoiceNote = (TdApi.MessageVoiceNote) msg.content;
++        TdApi.VoiceNote voiceNote = messageVoiceNote.voiceNote;
++        text = messageVoiceNote.caption.text;
++        path = voiceNote.voice.local.path;
++        formattedSize = formatSize(voiceNote.voice.expectedSize);
++        mime = voiceNote.mimeType;
++        duration = DateUtils.formatElapsedTime(voiceNote.duration);
++        U.MediaMetadata meta = probeFiles ? U.getMediaMetadata(voiceNote.voice.local.path) : null;
++        bitrate = meta != null ? meta.bitrate / 1000 + " Kbps" : voiceNote.duration != 0 ? voiceNote.voice.expectedSize / voiceNote.duration * 8 / 1000 + " Kbps" : "";
++        break;
++      }
++      case TdApi.MessageVideoNote.CONSTRUCTOR: {
++        TdApi.VideoNote videoNote = ((TdApi.MessageVideoNote) msg.content).videoNote;
++        U.MediaMetadata meta = probeFiles ? U.getMediaMetadata(videoNote.video.local.path) : null;
++        path = videoNote.video.local.path;
++        formattedSize = formatSize(videoNote.video.expectedSize);
++        mime = U.resolveMimeType(videoNote.video.local.path);
++        duration = DateUtils.formatElapsedTime(videoNote.duration);
++        resolution = meta != null ? meta.width + "x" + meta.height : "";
++        bitrate = meta != null ? meta.bitrate / 1000 + " Kbps" : videoNote.duration != 0 ? videoNote.video.expectedSize / videoNote.duration * 8 / 1000 + " Kbps" : "";
++        break;
++      }
++      case TdApi.MessageAnimatedEmoji.CONSTRUCTOR: {
++        TdApi.AnimatedEmoji animatedEmoji = ((TdApi.MessageAnimatedEmoji) msg.content).animatedEmoji;
++        if (animatedEmoji.sticker != null) {
++          path = animatedEmoji.sticker.sticker.local.path;
++          formattedSize = formatSize(animatedEmoji.sticker.sticker.expectedSize);
++          mime = U.resolveMimeType(animatedEmoji.sticker.sticker.local.path);
++          resolution = animatedEmoji.sticker.width + "x" + animatedEmoji.sticker.height;
++          emoji = animatedEmoji.sticker.emoji;
++          packId = String.valueOf(animatedEmoji.sticker.setId);
++        }
++        break;
++      }
++      case TdApi.MessageStory.CONSTRUCTOR: {
++        TdApi.MessageStory story = (TdApi.MessageStory) msg.content;
++        storyId = String.valueOf(story.storyId);
++        break;
++      }
++    }
++
++    return new ContentInfo(text, path, formattedSize, mime, name, resolution, duration, bitrate, emoji, packId, storyId, songName, performer, platform, dcName);
++  }
++
++  private static String formatSize (long size) {
++    return Formatter.formatShortFileSize(UI.getContext(), size);
++  }
++
++  private String getDate (int unixt, boolean Edited) {
++    return Edited ? Lang.getModifiedTimestamp(unixt, TimeUnit.SECONDS) : Lang.getRelativeTimestamp(unixt, TimeUnit.SECONDS);
++  }
++
++  private void openPath (@NotNull String path) {
++    Intent intent = new Intent(Intent.ACTION_SEND);
++    intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
++    intent.putExtra(Intent.EXTRA_STREAM, SystemUtils.getUri(path));
++    intent.setDataAndType(SystemUtils.getUri(path), U.resolveMimeType(path));
++    context.startActivity(Intent.createChooser(intent, null));
++  }
++
++  private @NotNull String getDocumentRes (@NotNull String path) {
++    BitmapFactory.Options options = new BitmapFactory.Options();
++    options.inJustDecodeBounds = true;
++    BitmapFactory.decodeFile(path, options);
++    return options.outWidth + "x" + options.outHeight;
++  }
++
++  private int getConstructor () {
++    return args.msg.content.getConstructor();
++  }
++
++  private long getAuthorId () {
++    return switch (getConstructor()) {
++      case TdApi.MessageSticker.CONSTRUCTOR -> {
++        TdApi.Sticker sticker = ((TdApi.MessageSticker) args.msg.content).sticker;
++        yield ChatUtils.extractAuthorId(sticker.setId);
++      }
++      case TdApi.MessageAnimatedEmoji.CONSTRUCTOR -> {
++        TdApi.Sticker animatedEmoji = ((TdApi.MessageAnimatedEmoji) args.msg.content).animatedEmoji.sticker;
++        yield animatedEmoji != null ? ChatUtils.extractAuthorId(animatedEmoji.setId) : 0;
++      }
++      case TdApi.MessageStory.CONSTRUCTOR -> {
++        TdApi.MessageStory story = ((TdApi.MessageStory) args.msg.content);
++        yield story.storyPosterChatId;
++      }
++      default -> 0;
++    };
++  }
++
++  private boolean hasEdited () {
++    return args.msg.editDate != 0 && args.msg.editDate != args.msg.date;
++  }
++
++  private boolean hasCaption () {
++    return !StringUtils.isEmpty(contentInfo.text) && getConstructor() != TdApi.MessageText.CONSTRUCTOR;
++  }
++
++  private boolean hasValidResolution () {
++    String res = contentInfo.resolution;
++    return !StringUtils.isEmpty(res) && !res.equals("0x0") && !res.equals("-1x-1");
++  }
++
++  private boolean hasAuthor () {
++    return getAuthorId() != 0 && (
++      (getConstructor() == TdApi.MessageSticker.CONSTRUCTOR && !contentInfo.packId.equals("0")) ||
++        getConstructor() == TdApi.MessageAnimatedEmoji.CONSTRUCTOR ||
++        getConstructor() == TdApi.MessageStory.CONSTRUCTOR
++    );
++  }
++
++  private void fetchAuthor (@NotNull RunnableData<ChatUtils.AuthorInfo> after) {
++    ChatUtils.AuthorInfo localInfo = ChatUtils.resolveUserLocal(tdlib, getAuthorId());
++    if (localInfo != null) {
++      after.runWithData(localInfo);
++    } else {
++      ChatUtils.processAuthorRequest(tdlib, getAuthorId(), after);
++    }
++  }
++
++  private boolean isAuthorLocal () {
++    return ChatUtils.resolveUserLocal(tdlib, getAuthorId()) != null;
++  }
++
++  private void openActions (@NotNull IntList ids, @NotNull StringList strings, @NotNull IntList icons, int buttonId, @StringRes int buttonStringId, int buttonIconId, @NotNull CharSequence info, @NotNull CharSequence text, @Nullable String data) {
++    ids.append(R.id.btn_copyText);
++    strings.append(R.string.Copy);
++    icons.append(R.drawable.baseline_content_copy_24);
++
++    if (buttonId != 0 && !(buttonId == R.id.btn_inlineOpen && StringUtils.isEmptyOrBlank(data))) {
++      ids.append(buttonId);
++      strings.append(buttonStringId);
++      icons.append(buttonIconId);
++    }
++
++    showOptions(info, ids.get(), strings.get(), null, icons.get(), (itemView, id) -> {
++      if (id == R.id.btn_copyText) {
++        UI.copyText(text, R.string.CopiedText);
++      } else if (id == R.id.btn_openGroupProfile && data != null) {
++        tdlib.ui().openChatProfile(this, getConstructor() == TdApi.MessageStory.CONSTRUCTOR || isAuthorLocal() ?
++          Long.parseLong(data) : args.msg.chatId, args.messageThread, new TdlibUi.UrlOpenParameters().tooltip(context().tooltipManager().builder(itemView)));
++      } else if (id == R.id.btn_openProfile) {
++        tdlib.ui().openSenderProfile(this, args.msg.senderId, new TdlibUi.UrlOpenParameters().tooltip(context().tooltipManager().builder(itemView)));
++      } else if (id == R.id.btn_openPath && data != null) {
++        openPath(data);
++      } else if (id == R.id.btn_inlineOpen && data != null) {
++        tdlib.ui().openUrl(this, tdlib.tMeUrl(data), null, null);
++      }
++      return true;
++    });
++  }
++
++  private void showCopyAction (String value) {
++    IntList ids = new IntList(1);
++    StringList strings = new StringList(1);
++    IntList icons = new IntList(1);
++    openActions(ids, strings, icons, 0, 0, 0, value, value, null);
++  }
++
++  private @StringRes int getContentHeaderRes () {
++    return switch (getConstructor()) {
++      case TdApi.MessageSticker.CONSTRUCTOR -> R.string.Sticker;
++      case TdApi.MessagePhoto.CONSTRUCTOR -> R.string.Photo;
++      case TdApi.MessageDocument.CONSTRUCTOR -> R.string.Document;
++      case TdApi.MessageVideoNote.CONSTRUCTOR, TdApi.MessageVideo.CONSTRUCTOR -> R.string.Video;
++      case TdApi.MessageAudio.CONSTRUCTOR -> R.string.Audio;
++      case TdApi.MessageAnimation.CONSTRUCTOR -> R.string.Gif;
++      case TdApi.MessageVoiceNote.CONSTRUCTOR -> R.string.Voice;
++      case TdApi.MessageAnimatedEmoji.CONSTRUCTOR -> R.string.AnimatedEmoji;
++      case TdApi.MessageStory.CONSTRUCTOR -> R.string.RightStories;
++      default -> R.string.Message;
++    };
++  }
++
++
++  @Override
++  public void onClick (@NotNull View v) {
++    int viewId = v.getId();
++
++    if (viewId == R.id.btn_chatIdDetails) {
++      String username = !StringUtils.isEmpty(tdlib.chatUsername(args.msg.chatId)) ? '@' + tdlib.chatUsername(args.msg.chatId) : "";
++      String title = tdlib.chatTitle(args.msg.chatId);
++      String chatId = String.valueOf(args.msg.chatId);
++      String senderInfo = tdlib.isSelfChat(args.msg.chatId) ? title : String.join("\n", chatId, title, username).trim();
++      IntList ids = new IntList(3);
++      StringList strings = new StringList(3);
++      IntList icons = new IntList(3);
++      openActions(ids, strings, icons, R.id.btn_openGroupProfile, R.string.Open, R.drawable.baseline_group_24, senderInfo, senderInfo, chatId);
++    } else if (viewId == R.id.btn_chatId) {
++      showCopyAction(String.valueOf(MessageId.toServerMessageId(args.msg.id)));
++    } else if (viewId == R.id.btn_dateDetails) {
++      String date = hasEdited() ?
++        String.join("\n", Lang.getString(R.string.Sent) + " " + getDate(args.msg.date, false), Lang.getString(R.string.Edited) + " " + getDate(args.msg.editDate, false))
++        : getDate(args.msg.date, false);
++      showCopyAction(date);
++    } else if (viewId == R.id.btn_senderDetails) {
++      TdApi.MessageSender sender = args.msg.senderId;
++      String username = !StringUtils.isEmpty(tdlib.senderUsername(sender)) ? '@' + tdlib.senderUsername(sender) : "";
++      String signature = args.msg.authorSignature;
++      boolean hasSignature = !StringUtils.isEmptyOrBlank(signature);
++      String name = hasSignature ? signature : tdlib.senderName(sender);
++      String userId = String.valueOf(tdlib.isChannel(sender) ? args.msg.chatId : tdlib.senderUserId(args.msg));
++      String senderInfo = hasSignature ? signature : String.join("\n", userId, name, username).trim();
++      IntList ids = new IntList(3);
++      StringList strings = new StringList(3);
++      IntList icons = new IntList(3);
++      openActions(ids, strings, icons, R.id.btn_openProfile, R.string.Open, R.drawable.dot_baseline_acc_personal_24, senderInfo, senderInfo, userId);
++    } else if (viewId == R.id.btn_authorDetails) {
++      fetchAuthor(info -> {
++        String displayText = info.displayText();
++        String username = info.username();
++
++        RunnableData<Boolean> showAuthorActions = canOpen -> {
++          IntList ids = new IntList(3);
++          StringList strings = new StringList(3);
++          IntList icons = new IntList(3);
++          if (canOpen) {
++            boolean openById = isAuthorLocal() && getConstructor() != TdApi.MessageStory.CONSTRUCTOR;
++            String openData = openById ? String.valueOf(info.id()) : username;
++            openActions(ids, strings, icons, openById ?
++              R.id.btn_openGroupProfile : R.id.btn_inlineOpen, R.string.Open, R.drawable.dot_baseline_acc_personal_24, displayText, displayText, openData);
++          } else {
++            openActions(ids, strings, icons, 0, 0, 0, displayText, displayText, null);
++          }
++        };
++
++        if (username != null) {
++          tdlib.client().send(new TdApi.SearchPublicChat(username), result ->
++            runOnUiThreadOptional(() -> showAuthorActions.runWithData(result.getConstructor() == TdApi.Chat.CONSTRUCTOR))
++          );
++        } else {
++          showAuthorActions.runWithData(false);
++        }
++      });
++    } else if (viewId == R.id.btn_filePath) {
++      String path = contentInfo.path;
++      IntList ids = new IntList(3);
++      StringList strings = new StringList(3);
++      IntList icons = new IntList(3);
++      openActions(ids, strings, icons, R.id.btn_openPath, R.string.Open, R.drawable.baseline_sd_storage_24, path, path, path);
++    } else if (viewId == R.id.btn_size) {
++      showCopyAction(contentInfo.formattedSize);
++    } else if (viewId == R.id.btn_mime) {
++      showCopyAction(contentInfo.mime);
++    } else if (viewId == R.id.btn_fileRes) {
++      showCopyAction(contentInfo.resolution);
++    } else if (viewId == R.id.btn_fileCaption) {
++      showCopyAction(contentInfo.text);
++    } else if (viewId == R.id.btn_fileName) {
++      showCopyAction(contentInfo.name);
++    } else if (viewId == R.id.btn_fileDuration) {
++      showCopyAction(contentInfo.duration);
++    } else if (viewId == R.id.btn_audioPerformerDetails) {
++      showCopyAction(contentInfo.performer);
++    } else if (viewId == R.id.btn_audioSongNameDetails) {
++      showCopyAction(contentInfo.songName);
++    } else if (viewId == R.id.btn_stickerEmojiDetails) {
++      showCopyAction(contentInfo.emoji);
++    } else if (viewId == R.id.btn_mediaBitrate) {
++      showCopyAction(contentInfo.bitrate);
++    } else if (viewId == R.id.btn_storyId) {
++      showCopyAction(contentInfo.storyId);
++    } else if (viewId == R.id.btn_sessionPlatform) {
++      showCopyAction(contentInfo.platform);
++    } else if (viewId == R.id.btn_peer_id) {
++      showCopyAction(contentInfo.dcName);
++    }
++  }
++
++  @Override
++  protected void onCreateView (@NotNull Context context, @NotNull CustomRecyclerView recyclerView) {
++    contentInfo = buildContentInfo(false);
++
++    adapter = new SettingsAdapter(this) {
++      @Override
++      protected void setValuedSetting (@NotNull ListItem item, @NotNull SettingView view, boolean isUpdate) {
++        view.setDrawModifier(item.getDrawModifier());
++        int itemId = item.getId();
++        if (itemId == R.id.btn_chatIdDetails) {
++          view.setData(tdlib.chatTitle(args.msg.chatId));
++        } else if (itemId == R.id.btn_chatId) {
++          view.setData(String.valueOf(MessageId.toServerMessageId(args.msg.id)));
++        } else if (itemId == R.id.btn_dateDetails) {
++          view.setData(hasEdited() ? getDate(args.msg.editDate, true) : getDate(args.msg.date, false));
++        } else if (itemId == R.id.btn_fileCaption) {
++          view.setData(contentInfo.text);
++        } else if (itemId == R.id.btn_senderDetails) {
++          TdApi.MessageSender sender = args.msg.senderId;
++          boolean hasSignature = !StringUtils.isEmptyOrBlank(args.msg.authorSignature);
++          view.setData(tdlib.isChannel(sender) ?
++            hasSignature ? args.msg.authorSignature : tdlib.senderName(sender) :
++            tdlib.senderName(sender));
++        } else if (itemId == R.id.btn_authorDetails) {
++          view.setData(Lang.getString(R.string.LoadingInformation));
++          fetchAuthor(info -> view.setData(info != null && info.name() != null ? info.name() : Lang.getString(R.string.PhoneNumberUnknown)));
++        } else if (itemId == R.id.btn_filePath) {
++          view.setData(R.string.Open);
++        } else if (itemId == R.id.btn_size) {
++          view.setData(contentInfo.formattedSize);
++        } else if (itemId == R.id.btn_mime) {
++          view.setData(contentInfo.mime);
++        } else if (itemId == R.id.btn_fileRes) {
++          view.setData(contentInfo.resolution);
++        } else if (itemId == R.id.btn_fileName) {
++          view.setData(contentInfo.name);
++        } else if (itemId == R.id.btn_fileDuration) {
++          view.setData(contentInfo.duration);
++        } else if (itemId == R.id.btn_audioPerformerDetails) {
++          view.setData(contentInfo.performer);
++        } else if (itemId == R.id.btn_audioSongNameDetails) {
++          view.setData(contentInfo.songName);
++        } else if (itemId == R.id.btn_stickerEmojiDetails) {
++          view.setData(contentInfo.emoji);
++        } else if (itemId == R.id.btn_mediaBitrate) {
++          view.setData(contentInfo.bitrate);
++        } else if (itemId == R.id.btn_storyId) {
++          view.setData(contentInfo.storyId);
++        } else if (itemId == R.id.btn_sessionPlatform) {
++          view.setData(contentInfo.platform);
++        } else if (itemId == R.id.btn_peer_id) {
++          view.setData(contentInfo.dcName);
++        }
++      }
++    };
++
++    adapter.setItems(buildItems(), false);
++    recyclerView.setAdapter(adapter);
++
++    Background.instance().post(() -> {
++      ContentInfo probed = buildContentInfo(true);
++      runOnUiThreadOptional(() -> {
++        if (!probed.equals(contentInfo)) {
++          contentInfo = probed;
++          adapter.setItems(buildItems(), false);
++        }
++      });
++    });
++  }
++
++  private ArrayList<ListItem> buildItems () {
++    ArrayList<ListItem> items = new ArrayList<>();
++    items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
++    items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, getContentHeaderRes()));
++    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++
++    boolean isUserChat = !tdlib.isChannel(args.msg.senderId) && tdlib.senderUserId(args.msg) == args.msg.chatId;
++    if (!isUserChat || tdlib.isSelfChat(args.msg.chatId)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_chatIdDetails, R.drawable.baseline_chat_bubble_24, tdlib.isChannel(args.msg.senderId) ? R.string.Channel : tdlib.isUserChat(args.msg.chatId) ? R.string.Chat : R.string.Group));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_chatId, R.drawable.baseline_identifier_24, R.string.Message));
++    items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_dateDetails, R.drawable.baseline_date_range_24, hasEdited() ? Lang.getString(R.string.Date) + '*' : Lang.getString(R.string.Date)));
++    items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    boolean hasSignature = !StringUtils.isEmptyOrBlank(args.msg.authorSignature);
++    if (!tdlib.isChannel(args.msg.senderId) || hasSignature) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_senderDetails, R.drawable.baseline_person_24, R.string.SenderId));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.mime)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_mime, R.drawable.baseline_extension_24, R.string.MimeType));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (hasValidResolution()) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_fileRes, R.drawable.baseline_crop_original_24, R.string.FileRes));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.platform)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_sessionPlatform, R.drawable.baseline_device_other_24, R.string.Platform));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.dcName)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_peer_id, R.drawable.baseline_language_24, R.string.DcID));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (getConstructor() == TdApi.MessageText.CONSTRUCTOR || hasCaption()) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_fileCaption, R.drawable.baseline_format_text_24, R.string.Message));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.path)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_filePath, R.drawable.baseline_map_24, R.string.FilePath));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.formattedSize)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_size, R.drawable.baseline_sd_storage_24, R.string.FileSize));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.name)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_fileName, R.drawable.deproko_baseline_text_add_24, R.string.FileName));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.duration)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_fileDuration, R.drawable.baseline_access_time_24, R.string.Duration));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.bitrate)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_mediaBitrate, R.drawable.baseline_bar_chart_24, R.string.Bitrate));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.performer)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_audioPerformerDetails, R.drawable.baseline_person_24, R.string.FilePerformer));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.songName)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_audioSongNameDetails, R.drawable.baseline_music_note_24, R.string.FileSongName));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (hasAuthor()) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_authorDetails, R.drawable.baseline_info_24, R.string.SetId));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.storyId)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_storyId, R.drawable.baseline_book_24, R.string.StoryId));
++      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++    }
++    if (!StringUtils.isEmptyOrBlank(contentInfo.emoji)) {
++      items.add(new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_stickerEmojiDetails, R.drawable.baseline_emoticon_24, R.string.EmojiHeader));
++    }
++    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++
++    return items;
++  }
++}
+\ No newline at end of file
+diff --git a/app/src/main/java/moe/kirao/mgx/ui/SettingsMoexController.java b/app/src/main/java/moe/kirao/mgx/ui/SettingsMoexController.java
+new file mode 100755
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/ui/SettingsMoexController.java
+@@ -0,0 +1,779 @@
++package moe.kirao.mgx.ui;
++
++import android.content.Context;
++import android.view.View;
++import android.view.ViewGroup;
++
++import androidx.annotation.NonNull;
++import androidx.recyclerview.widget.ItemTouchHelper;
++import androidx.recyclerview.widget.RecyclerView;
++
++import org.thunderdog.challegram.BuildConfig;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.component.base.SettingView;
++import org.thunderdog.challegram.component.user.RemoveHelper;
++import org.thunderdog.challegram.config.Config;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.navigation.SettingsWrapBuilder;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.theme.ColorId;
++import org.thunderdog.challegram.ui.ListItem;
++import org.thunderdog.challegram.ui.RecyclerViewController;
++import org.thunderdog.challegram.ui.SettingHolder;
++import org.thunderdog.challegram.ui.SettingsAdapter;
++import org.thunderdog.challegram.unsorted.Settings;
++import org.thunderdog.challegram.v.CustomRecyclerView;
++import org.thunderdog.challegram.widget.SliderWrapView;
++
++import java.util.ArrayList;
++
++import me.vkryl.core.collection.IntList;
++import moe.kirao.mgx.MoexConfig;
++import moe.kirao.mgx.widget.StickerChatPreviewView;
++
++public class SettingsMoexController extends RecyclerViewController<SettingsMoexController.Args> implements View.OnClickListener, View.OnLongClickListener {
++  public SettingsMoexController (Context context, Tdlib tdlib) {
++    super(context, tdlib);
++  }
++
++  @Override public int getId () {
++    return R.id.controller_moexSettings;
++  }
++
++  public static final int CATEGORY_GENERAL = 1;
++  public static final int CATEGORY_INTERFACE = 2;
++  public static final int CATEGORY_CHATS = 3;
++  public static final int CATEGORY_MISC = 4;
++  public static final int CATEGORY_DRAWER = 5;
++
++  private int category;
++
++  public static class Args {
++    private final int category;
++
++    public Args (int category) {
++      this.category = category;
++    }
++  }
++
++  @Override
++  public void setArguments (Args args) {
++    super.setArguments(args);
++    this.category = args.category;
++  }
++
++  @Override public CharSequence getName () {
++    return category == CATEGORY_GENERAL
++      ? Lang.getString(R.string.GeneralMoexSettings) : category == CATEGORY_CHATS
++      ? Lang.getString(R.string.Chats) : category == CATEGORY_INTERFACE
++      ? Lang.getString(R.string.InterfaceMoexSettings) : category == CATEGORY_MISC
++      ? Lang.getString(R.string.Other) : category == CATEGORY_DRAWER
++      ? Lang.getString(R.string.DrawerItems) : Lang.getString(R.string.MoexSettings);
++  }
++
++  private SettingsAdapter adapter;
++  private StickerChatPreviewView stickerPreview;
++  private ItemTouchHelper drawerTouchHelper;
++
++  @Override public void onClick (View v) {
++    int viewId = v.getId();
++    SettingsMoexController c = new SettingsMoexController(context, tdlib);
++
++    if (viewId == R.id.btn_GeneralMoexSettings) {
++      c.setArguments(new SettingsMoexController.Args(SettingsMoexController.CATEGORY_GENERAL));
++      navigateTo(c);
++    } else if (viewId == R.id.btn_InterfaceMoexSettings) {
++      c.setArguments(new SettingsMoexController.Args(SettingsMoexController.CATEGORY_INTERFACE));
++      navigateTo(c);
++    } else if (viewId == R.id.btn_ChatsMoexSettings) {
++      c.setArguments(new SettingsMoexController.Args(SettingsMoexController.CATEGORY_CHATS));
++      navigateTo(c);
++    } else if (viewId == R.id.btn_MiscMoexSettings) {
++      c.setArguments(new SettingsMoexController.Args(SettingsMoexController.CATEGORY_MISC));
++      navigateTo(c);
++    } else if (viewId == R.id.btn_hidePhone) {
++      MoexConfig.instance().toggleHidePhoneNumber();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_allowTestDcLogin) {
++      MoexConfig.instance().toggleAllowTestDcLogin();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_showIdProfile) {
++      Settings.instance().setExperimentEnabled(Settings.EXPERIMENT_FLAG_SHOW_PEER_IDS, adapter.toggleView(v));
++    } else if (viewId == R.id.btn_hideMessagesBadge) {
++      MoexConfig.instance().toggleHideMessagesBadge();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_changeSizeLimit) {
++      showChangeSizeLimit();
++    } else if (viewId == R.id.btn_squareAvatar) {
++      MoexConfig.instance().toggleSquareAvatar();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_blurDrawer) {
++      MoexConfig.instance().toggleBlurDrawer();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_autoPauseMedia) {
++      showAutoPauseTypeOptions();
++    } else if (viewId == R.id.btn_headerText) {
++      showHeaderTextOptions();
++    } else if (viewId == R.id.btn_disableReactions) {
++      MoexConfig.instance().toggleDisableReactions();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_hideMessagePanelButtons) {
++      showHideMessagePanelOptions();
++    } else if (viewId == R.id.btn_channelBottomBar) {
++      showChannelBottomBarOptions();
++    } else if (viewId == R.id.btn_stickerShape) {
++      showStickerShapeOptions();
++    } else if (viewId == R.id.btn_stickerTimePosition) {
++      showStickerTimePositionOptions();
++    } else if (viewId == R.id.btn_rememberOptions) {
++      MoexConfig.instance().toggleRememberSendOptions();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_typingInstead) {
++      MoexConfig.instance().toggleTypingInsteadChoosing();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_darkenDrawer) {
++      MoexConfig.instance().toggleDarkenDrawer();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_drawerItems) {
++      c.setArguments(new SettingsMoexController.Args(SettingsMoexController.CATEGORY_DRAWER));
++      navigateTo(c);
++    } else if (viewId == R.id.btn_drawerItem || viewId == R.id.btn_night) {
++      ListItem item = (ListItem) v.getTag();
++      if (item.getLongId() == MoexConfig.DRAWER_ITEM_SETTINGS) {
++        context().tooltipManager().builder(v).controller(this).show(tdlib, Lang.getString(R.string.DrawerSettingsLocked)).hideDelayed();
++      } else {
++        MoexConfig.instance().toggleDrawerItem((int) item.getLongId());
++        adapter.updateValuedSetting(item);
++      }
++    } else if (viewId == R.id.btn_silent) {
++      MoexConfig.instance().toggleSilentMessage();
++      adapter.updateValuedSettingById(viewId);
++    } else if (viewId == R.id.btn_rearRounds) {
++      showRoundVideoCameraOptions();
++    } else if (viewId == R.id.btn_toggleEdgeAnimSide) {
++      handleSettingClick(v, adapter);
++    } else if (viewId == R.id.btn_headerAvatar) {
++      MoexConfig.instance().toggleHeaderAvatar();
++      adapter.updateValuedSettingById(viewId);
++    }
++  }
++
++  @Override
++  public boolean onLongClick (View v) {
++    if (v.getId() == R.id.btn_drawerItem && drawerTouchHelper != null) {
++      drawerTouchHelper.startDrag(getRecyclerView().getChildViewHolder(v));
++      return true;
++    }
++    return false;
++  }
++
++  private void showChangeSizeLimit () {
++    int sizeLimitOption = MoexConfig.instance().getSizeLimit();
++    showSettings(new SettingsWrapBuilder(R.id.btn_changeSizeLimit).setRawItems(new ListItem[] {
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_sizeLimit800, 0, R.string.px800, R.id.btn_changeSizeLimit, sizeLimitOption == MoexConfig.SIZE_LIMIT_800),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_sizeLimit1280, 0, R.string.px1280, R.id.btn_changeSizeLimit, sizeLimitOption == MoexConfig.SIZE_LIMIT_1280),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_sizeLimit2560, 0, R.string.px2560, R.id.btn_changeSizeLimit, sizeLimitOption == MoexConfig.SIZE_LIMIT_2560),
++    }).setAllowResize(false).addHeaderItem(Lang.getMarkdownString(this, R.string.SizeLimitDesc)).setIntDelegate((id, result) -> {
++      int sizeLimit = result.get(R.id.btn_changeSizeLimit);
++      int sizeOption;
++      if (sizeLimit == R.id.btn_sizeLimit800) {
++        sizeOption = MoexConfig.SIZE_LIMIT_800;
++      } else if (sizeLimit == R.id.btn_sizeLimit1280) {
++        sizeOption = MoexConfig.SIZE_LIMIT_1280;
++      } else {
++        sizeOption = MoexConfig.SIZE_LIMIT_2560;
++      }
++
++      MoexConfig.instance().setSizeLimit(sizeOption);
++      adapter.updateValuedSettingById(R.id.btn_changeSizeLimit);
++    }));
++  }
++
++  private void showHideMessagePanelOptions () {
++    showSettings(new SettingsWrapBuilder(R.id.btn_hideMessagePanelButtons).addHeaderItem(
++      new ListItem(ListItem.TYPE_INFO, R.id.text_title, 0, R.string.HideCameraButtonInfo, false)).setRawItems(
++      new ListItem[] {
++        new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.btn_disableCameraButton, 0, R.string.DisableCameraButton, MoexConfig.disableCameraButton),
++        new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.btn_disableCommandsButton, 0, R.string.DisableCommandsButton, MoexConfig.disableCommandsButton),
++        new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.btn_disableRecordButton, 0, R.string.DisableRecordButton, MoexConfig.disableRecordButton),
++        new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.btn_disableSendAsButton, 0, R.string.DisableSendAsButton, MoexConfig.disableSendAsButton)
++      }).setIntDelegate((id, result) -> {
++      if (MoexConfig.disableCameraButton == (result.get(R.id.btn_disableCameraButton) == 0)) {
++        MoexConfig.instance().toggleDisableCameraButton();
++      }
++      if (MoexConfig.disableCommandsButton == (result.get(R.id.btn_disableCommandsButton) == 0)) {
++        MoexConfig.instance().toggleDisableCommandsButton();
++      }
++      if (MoexConfig.disableRecordButton == (result.get(R.id.btn_disableRecordButton) == 0)) {
++        MoexConfig.instance().toggleDisableRecordButton();
++      }
++      if (MoexConfig.disableSendAsButton == (result.get(R.id.btn_disableSendAsButton) == 0)) {
++        MoexConfig.instance().toggleDisableSendAsButton();
++      }
++
++      adapter.updateValuedSettingById(R.id.btn_hideMessagePanelButtons);
++    }));
++  }
++
++  private void showHeaderTextOptions () {
++    int headerTextOption = MoexConfig.instance().getHeaderText();
++    showSettings(new SettingsWrapBuilder(R.id.btn_headerText).setRawItems(new ListItem[] {
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_headerTextChats, 0, R.string.Chats, R.id.btn_headerText, headerTextOption == MoexConfig.HEADER_TEXT_CHATS),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_headerTextMoex, 0, R.string.AppName, R.id.btn_headerText, headerTextOption == MoexConfig.HEADER_TEXT_MOEX),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_headerTextUsername, 0, R.string.Username, R.id.btn_headerText, headerTextOption == MoexConfig.HEADER_TEXT_USERNAME),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_headerTextName, 0, R.string.login_FirstName, R.id.btn_headerText, headerTextOption == MoexConfig.HEADER_TEXT_NAME),
++    }).setIntDelegate((id, result) -> {
++      int headerText = result.get(R.id.btn_headerText);
++      int defaultOption;
++      if (headerText == R.id.btn_headerTextChats) {
++        defaultOption = MoexConfig.HEADER_TEXT_CHATS;
++      } else if (headerText == R.id.btn_headerTextName) {
++        defaultOption = MoexConfig.HEADER_TEXT_NAME;
++      } else if (headerText == R.id.btn_headerTextUsername) {
++        defaultOption = MoexConfig.HEADER_TEXT_USERNAME;
++      } else {
++        defaultOption = MoexConfig.HEADER_TEXT_MOEX;
++      }
++
++      MoexConfig.instance().setHeaderText(defaultOption);
++      adapter.updateValuedSettingById(R.id.btn_headerText);
++    }));
++  }
++
++  private void showAutoPauseTypeOptions () {
++    int flags = MoexConfig.instance().getAutoPauseMediaTypes();
++    showSettings(new SettingsWrapBuilder(R.id.btn_autoPauseMedia).setRawItems(new ListItem[] {
++      new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.btn_autoPauseResume, 0, R.string.AutoPauseMediaResume, R.id.btn_autoPauseResume, MoexConfig.autoPauseResumeSystemPlayback),
++      new ListItem(ListItem.TYPE_SHADOW_BOTTOM).setTextColorId(ColorId.background),
++      new ListItem(ListItem.TYPE_SHADOW_TOP).setTextColorId(ColorId.background),
++      new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.autoPauseTypeVoice, 0, R.string.VoiceMessages, R.id.autoPauseTypeVoice, (flags & MoexConfig.AUTO_PAUSE_MEDIA_VOICE) != 0),
++      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
++      new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.autoPauseTypeRound, 0, R.string.VideoMessages, R.id.autoPauseTypeRound, (flags & MoexConfig.AUTO_PAUSE_MEDIA_ROUND) != 0),
++      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
++      new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.autoPauseTypeVideo, 0, R.string.Videos, R.id.autoPauseTypeVideo, (flags & MoexConfig.AUTO_PAUSE_MEDIA_VIDEO) != 0),
++    }).setNeedSeparators(false).setIntDelegate((id, result) -> {
++      int newFlags = 0;
++      if (result.get(R.id.autoPauseTypeVoice) == R.id.autoPauseTypeVoice) newFlags |= MoexConfig.AUTO_PAUSE_MEDIA_VOICE;
++      if (result.get(R.id.autoPauseTypeRound) == R.id.autoPauseTypeRound) newFlags |= MoexConfig.AUTO_PAUSE_MEDIA_ROUND;
++      if (result.get(R.id.autoPauseTypeVideo) == R.id.autoPauseTypeVideo) newFlags |= MoexConfig.AUTO_PAUSE_MEDIA_VIDEO;
++      MoexConfig.instance().setAutoPauseMediaTypes(newFlags);
++      MoexConfig.instance().setAutoPauseResumeSystemPlayback(result.get(R.id.btn_autoPauseResume) == R.id.btn_autoPauseResume);
++      adapter.updateValuedSettingById(R.id.btn_autoPauseMedia);
++    }));
++  }
++
++  private void showStickerShapeOptions () {
++    showSettings(new SettingsWrapBuilder(R.id.btn_stickerShape).setRawItems(new ListItem[] {
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_stickerShapeDefault, 0, R.string.Default, R.id.btn_stickerShape, MoexConfig.stickerShape == MoexConfig.STICKER_SHAPE_DEFAULT),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_stickerShapeRounded, 0, R.string.StickerShapeRounded, R.id.btn_stickerShape, MoexConfig.stickerShape == MoexConfig.STICKER_SHAPE_ROUNDED),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_stickerShapeBubble, 0, R.string.StickerShapeBubble, R.id.btn_stickerShape, MoexConfig.stickerShape == MoexConfig.STICKER_SHAPE_BUBBLE),
++    }).setIntDelegate((id, result) -> {
++      int shapeId = result.get(R.id.btn_stickerShape);
++      int shape;
++      if (shapeId == R.id.btn_stickerShapeRounded) {
++        shape = MoexConfig.STICKER_SHAPE_ROUNDED;
++      } else if (shapeId == R.id.btn_stickerShapeBubble) {
++        shape = MoexConfig.STICKER_SHAPE_BUBBLE;
++      } else {
++        shape = MoexConfig.STICKER_SHAPE_DEFAULT;
++      }
++      MoexConfig.instance().setStickerShape(shape);
++      adapter.updateValuedSettingById(R.id.btn_stickerShape);
++    }));
++  }
++
++  private void showStickerTimePositionOptions () {
++    ListItem hideTime = new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.btn_disableStickerTimestamp, 0, R.string.DisableStickerTimestamp, R.id.btn_disableStickerTimestamp, MoexConfig.hideStickerTimestamp);
++    showSettings(new SettingsWrapBuilder(R.id.btn_stickerTimePosition).setRawItems(new ListItem[] {
++      hideTime,
++      new ListItem(ListItem.TYPE_SHADOW_BOTTOM).setTextColorId(ColorId.background),
++      new ListItem(ListItem.TYPE_SHADOW_TOP).setTextColorId(ColorId.background),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_stickerTimeOverlay, 0, R.string.Default, R.id.btn_stickerTimePosition, MoexConfig.stickerTimePosition == MoexConfig.STICKER_TIME_OVERLAY),
++      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_stickerTimeBelow, 0, R.string.StickerTimeBelow, R.id.btn_stickerTimePosition, MoexConfig.stickerTimePosition == MoexConfig.STICKER_TIME_BELOW),
++      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_stickerTimeBeside, 0, R.string.StickerTimeBeside, R.id.btn_stickerTimePosition, MoexConfig.stickerTimePosition == MoexConfig.STICKER_TIME_BESIDE),
++    }).setNeedSeparators(false).setSettingProcessor((item, view, isUpdate) -> {
++      if (item.getViewType() == ListItem.TYPE_RADIO_OPTION) {
++        view.setEnabledAnimated(!hideTime.isSelected(), isUpdate);
++      }
++    }).setOnSettingItemClick((view, settingsId, item, doneButton, settingsAdapter, window) -> {
++      if (item == hideTime) {
++        settingsAdapter.updateAllValuedSettings(it -> it.getViewType() == ListItem.TYPE_RADIO_OPTION);
++      }
++    }).setIntDelegate((id, result) -> {
++      if (MoexConfig.hideStickerTimestamp != (result.get(R.id.btn_disableStickerTimestamp) == R.id.btn_disableStickerTimestamp)) {
++        MoexConfig.instance().toggleDisableStickerTimestamp();
++      }
++      int positionId = result.get(R.id.btn_stickerTimePosition);
++      int position;
++      if (positionId == R.id.btn_stickerTimeBelow) {
++        position = MoexConfig.STICKER_TIME_BELOW;
++      } else if (positionId == R.id.btn_stickerTimeBeside) {
++        position = MoexConfig.STICKER_TIME_BESIDE;
++      } else {
++        position = MoexConfig.STICKER_TIME_OVERLAY;
++      }
++      MoexConfig.instance().setStickerTimePosition(position);
++      adapter.updateValuedSettingById(R.id.btn_stickerTimePosition);
++    }));
++  }
++
++  private void showChannelBottomBarOptions () {
++    showSettings(new SettingsWrapBuilder(R.id.btn_channelBottomBar).addHeaderItem(
++      new ListItem(ListItem.TYPE_INFO, R.id.text_title, 0, R.string.ChannelBottomBarInfo, false)).setRawItems(new ListItem[] {
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_channelBottomActionDiscuss, 0, R.string.Discuss, R.id.btn_channelBottomBar, MoexConfig.channelBottomAction == MoexConfig.CHANNEL_BOTTOM_ACTION_DISCUSS),
++      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_channelBottomActionMute, 0, R.string.Mute, R.id.btn_channelBottomBar, MoexConfig.channelBottomAction == MoexConfig.CHANNEL_BOTTOM_ACTION_MUTE),
++      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_channelBottomActionDirectMessages, 0, R.string.DirectMessages, R.id.btn_channelBottomBar, MoexConfig.channelBottomAction == MoexConfig.CHANNEL_BOTTOM_ACTION_DIRECT_MESSAGES),
++      new ListItem(ListItem.TYPE_SHADOW_BOTTOM).setTextColorId(ColorId.background),
++      new ListItem(ListItem.TYPE_SHADOW_TOP).setTextColorId(ColorId.background),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_channelBottomBarCollapse, 0, R.string.CollapseBottomBarOnScroll, R.id.btn_channelBottomBarMode, MoexConfig.channelBottomBarMode == MoexConfig.CHANNEL_BOTTOM_BAR_COLLAPSE),
++      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_hideBottomBar, 0, R.string.HideBottomBar, R.id.btn_channelBottomBarMode, MoexConfig.channelBottomBarMode == MoexConfig.CHANNEL_BOTTOM_BAR_ROUND),
++      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_channelBottomBarStatic, 0, R.string.StaticBottomBar, R.id.btn_channelBottomBarMode, MoexConfig.channelBottomBarMode == MoexConfig.CHANNEL_BOTTOM_BAR_STATIC),
++    }).setNeedSeparators(false).setIntDelegate((id, result) -> {
++      int actionId = result.get(R.id.btn_channelBottomBar);
++      if (actionId == R.id.btn_channelBottomActionMute) {
++        MoexConfig.instance().setChannelBottomAction(MoexConfig.CHANNEL_BOTTOM_ACTION_MUTE);
++      } else if (actionId == R.id.btn_channelBottomActionDirectMessages) {
++        MoexConfig.instance().setChannelBottomAction(MoexConfig.CHANNEL_BOTTOM_ACTION_DIRECT_MESSAGES);
++      } else {
++        MoexConfig.instance().setChannelBottomAction(MoexConfig.CHANNEL_BOTTOM_ACTION_DISCUSS);
++      }
++      int modeId = result.get(R.id.btn_channelBottomBarMode);
++      if (modeId == R.id.btn_hideBottomBar) {
++        MoexConfig.instance().setChannelBottomBarMode(MoexConfig.CHANNEL_BOTTOM_BAR_ROUND);
++      } else if (modeId == R.id.btn_channelBottomBarStatic) {
++        MoexConfig.instance().setChannelBottomBarMode(MoexConfig.CHANNEL_BOTTOM_BAR_STATIC);
++      } else {
++        MoexConfig.instance().setChannelBottomBarMode(MoexConfig.CHANNEL_BOTTOM_BAR_COLLAPSE);
++      }
++      adapter.updateValuedSettingById(R.id.btn_channelBottomBar);
++    }));
++  }
++
++  private void showRoundVideoCameraOptions () {
++    int selected = MoexConfig.instance().getRoundVideos();
++    showSettings(new SettingsWrapBuilder(R.id.btn_rearRounds).setRawItems(new ListItem[] {
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.frontRoundVideo, 0, R.string.frontCamera, R.id.btn_rearRounds, selected == MoexConfig.START_WITH_FRONT),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.rearRoundVideo, 0, R.string.RearCamera, R.id.btn_rearRounds, selected == MoexConfig.START_WITH_REAR),
++      new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.askRoundVideo, 0, R.string.Ask, R.id.btn_rearRounds, selected == MoexConfig.START_WITH_ASK),
++    }).setIntDelegate((id, result) -> {
++      int newMode = selected;
++      final int resultId = result.get(R.id.btn_rearRounds);
++      if (resultId == R.id.frontRoundVideo) {
++        newMode = MoexConfig.START_WITH_FRONT;
++      } else if (resultId == R.id.rearRoundVideo) {
++        newMode = MoexConfig.START_WITH_REAR;
++      } else if (resultId == R.id.askRoundVideo) {
++        newMode = MoexConfig.START_WITH_ASK;
++      }
++      MoexConfig.instance().setRoundVideos(newMode);
++      adapter.updateValuedSettingById(R.id.btn_rearRounds);
++    }));
++  }
++
++  @Override
++  protected void onCreateView (Context context, CustomRecyclerView recyclerView) {
++    adapter = new SettingsAdapter(this) {
++      @Override
++      protected SettingHolder initCustom (ViewGroup parent) {
++        stickerPreview = new StickerChatPreviewView(SettingsMoexController.this);
++        return new SettingHolder(stickerPreview);
++      }
++
++      @NonNull
++      @Override
++      public SettingHolder onCreateViewHolder (@NonNull ViewGroup parent, int viewType) {
++        SettingHolder holder = super.onCreateViewHolder(parent, viewType);
++        if (category == CATEGORY_DRAWER && viewType == ListItem.TYPE_RADIO_SETTING) {
++          holder.itemView.setOnLongClickListener(SettingsMoexController.this);
++        }
++        return holder;
++      }
++
++      @Override
++      protected void setSliderValues (ListItem item, SliderWrapView view) {
++        super.setSliderValues(item, view);
++        view.setShowOnlyValue(item.getId() == R.id.btn_stickerSize);
++      }
++
++      @Override
++      protected void setValuedSetting (ListItem item, SettingView view, boolean isUpdate) {
++        view.setDrawModifier(item.getDrawModifier());
++        int itemId = item.getId();
++
++        if (itemId == R.id.btn_hidePhone) {
++          view.getToggler().setRadioEnabled(MoexConfig.hidePhoneNumber, isUpdate);
++        } else if (itemId == R.id.btn_allowTestDcLogin) {
++          view.getToggler().setRadioEnabled(MoexConfig.allowTestDcLogin, isUpdate);
++        } else if (itemId == R.id.btn_showIdProfile) {
++          view.getToggler().setRadioEnabled(Settings.instance().isExperimentEnabled(Settings.EXPERIMENT_FLAG_SHOW_PEER_IDS), isUpdate);
++        } else if (itemId == R.id.btn_hideMessagesBadge) {
++          view.getToggler().setRadioEnabled(MoexConfig.hideMessagesBadge, isUpdate);
++        } else if (itemId == R.id.btn_changeSizeLimit) {
++          int size = MoexConfig.instance().getSizeLimit();
++          switch (size) {
++            case MoexConfig.SIZE_LIMIT_800:
++              view.setData(R.string.px800);
++              break;
++            case MoexConfig.SIZE_LIMIT_1280:
++              view.setData(R.string.px1280);
++              break;
++            case MoexConfig.SIZE_LIMIT_2560:
++              view.setData(R.string.px2560);
++              break;
++          }
++        } else if (itemId == R.id.btn_disableCameraButton) {
++          view.getToggler().setRadioEnabled(MoexConfig.disableCameraButton, isUpdate);
++        } else if (itemId == R.id.btn_disableRecordButton) {
++          view.getToggler().setRadioEnabled(MoexConfig.disableRecordButton, isUpdate);
++        } else if (itemId == R.id.btn_disableCommandsButton) {
++          view.getToggler().setRadioEnabled(MoexConfig.disableCommandsButton, isUpdate);
++        } else if (itemId == R.id.btn_disableSendAsButton) {
++          view.getToggler().setRadioEnabled(MoexConfig.disableSendAsButton, isUpdate);
++        } else if (itemId == R.id.btn_squareAvatar) {
++          view.getToggler().setRadioEnabled(MoexConfig.squareAvatar, isUpdate);
++        } else if (itemId == R.id.btn_blurDrawer) {
++          view.getToggler().setRadioEnabled(MoexConfig.blurDrawer, isUpdate);
++        } else if (itemId == R.id.btn_autoPauseMedia) {
++          int flags = MoexConfig.instance().getAutoPauseMediaTypes();
++          view.getToggler().setRadioEnabled(flags != 0, isUpdate);
++          if (flags == MoexConfig.AUTO_PAUSE_MEDIA_ALL) {
++            view.setData(R.string.AllMedia);
++          } else if (flags == 0) {
++            view.setData(R.string.Off);
++          } else {
++            StringBuilder sb = new StringBuilder();
++            if ((flags & MoexConfig.AUTO_PAUSE_MEDIA_VOICE) != 0)
++              sb.append(Lang.getString(R.string.VoiceMessages));
++            if ((flags & MoexConfig.AUTO_PAUSE_MEDIA_ROUND) != 0)
++              sb.append(sb.length() > 0 ? ", " : "").append(Lang.getString(R.string.VideoMessages));
++            if ((flags & MoexConfig.AUTO_PAUSE_MEDIA_VIDEO) != 0)
++              sb.append(sb.length() > 0 ? ", " : "").append(Lang.getString(R.string.Videos));
++            view.setData(sb.toString());
++          }
++        } else if (itemId == R.id.btn_headerText) {
++          int mode = MoexConfig.instance().getHeaderText();
++          switch (mode) {
++            case MoexConfig.HEADER_TEXT_CHATS:
++              view.setData(R.string.Chats);
++              break;
++            case MoexConfig.HEADER_TEXT_MOEX:
++              view.setData(R.string.AppName);
++              break;
++            case MoexConfig.HEADER_TEXT_USERNAME:
++              view.setData(R.string.Username);
++              break;
++            case MoexConfig.HEADER_TEXT_NAME:
++              view.setData(R.string.login_FirstName);
++              break;
++          }
++        } else if (itemId == R.id.btn_disableReactions) {
++          view.getToggler().setRadioEnabled(MoexConfig.disableReactions, isUpdate);
++        } else if (itemId == R.id.btn_hideMessagePanelButtons) {
++          StringBuilder b = new StringBuilder();
++          String separator = Lang.getConcatSeparator();
++
++          if (MoexConfig.disableCameraButton) {
++            if (b.length() > 0) b.append(separator);
++            b.append(Lang.getString(R.string.DisableCameraButton));
++          }
++          if (MoexConfig.disableRecordButton) {
++            if (b.length() > 0) b.append(separator);
++            b.append(Lang.getString(R.string.DisableRecordButton));
++          }
++          if (MoexConfig.disableCommandsButton) {
++            if (b.length() > 0) b.append(separator);
++            b.append(Lang.getString(R.string.DisableCommandsButton));
++          }
++          if (MoexConfig.disableSendAsButton) {
++            if (b.length() > 0) b.append(separator);
++            b.append(Lang.getString(R.string.DisableSendAsButton));
++          }
++
++          view.setData(b.length() == 0 ? Lang.getString(R.string.BioNone) : b.toString());
++        } else if (itemId == R.id.btn_channelBottomBar) {
++          String action = Lang.getString(MoexConfig.channelBottomAction == MoexConfig.CHANNEL_BOTTOM_ACTION_MUTE ? R.string.Mute :
++            MoexConfig.channelBottomAction == MoexConfig.CHANNEL_BOTTOM_ACTION_DIRECT_MESSAGES ? R.string.DirectMessages : R.string.Discuss);
++          view.setData(MoexConfig.channelBottomBarMode == MoexConfig.CHANNEL_BOTTOM_BAR_COLLAPSE ? action :
++            action + Lang.getConcatSeparator() + Lang.getString(MoexConfig.channelBottomBarMode == MoexConfig.CHANNEL_BOTTOM_BAR_ROUND ? R.string.HideBottomBar : R.string.StaticBottomBar));
++        } else if (itemId == R.id.btn_stickerShape) {
++          view.setData(MoexConfig.stickerShape == MoexConfig.STICKER_SHAPE_ROUNDED ? R.string.StickerShapeRounded :
++            MoexConfig.stickerShape == MoexConfig.STICKER_SHAPE_BUBBLE ? R.string.StickerShapeBubble : R.string.Default);
++        } else if (itemId == R.id.btn_stickerTimePosition) {
++          view.setData(MoexConfig.hideStickerTimestamp ? R.string.Off :
++            MoexConfig.stickerTimePosition == MoexConfig.STICKER_TIME_BELOW ? R.string.StickerTimeBelow :
++            MoexConfig.stickerTimePosition == MoexConfig.STICKER_TIME_BESIDE ? R.string.StickerTimeBeside : R.string.Default);
++        } else if (itemId == R.id.btn_rememberOptions) {
++          view.getToggler().setRadioEnabled(MoexConfig.rememberOptions, isUpdate);
++        } else if (itemId == R.id.btn_typingInstead) {
++          view.getToggler().setRadioEnabled(MoexConfig.typingInsteadChoosing, isUpdate);
++        } else if (itemId == R.id.btn_darkenDrawer) {
++          view.getToggler().setRadioEnabled(MoexConfig.darkenDrawer, isUpdate);
++        } else if (itemId == R.id.btn_drawerItem || itemId == R.id.btn_night) {
++          view.getToggler().setRadioEnabled(MoexConfig.isDrawerItemVisible((int) item.getLongId()), isUpdate);
++          view.getToggler().setDisabled(item.getLongId() == MoexConfig.DRAWER_ITEM_SETTINGS, isUpdate);
++        } else if (itemId == R.id.btn_silent) {
++          view.getToggler().setRadioEnabled(MoexConfig.silentMessage, isUpdate);
++        } else if (itemId == R.id.btn_toggleEdgeAnimSide) {
++          updateSettingView(view, item, isUpdate);
++        } else if (itemId == R.id.btn_rearRounds) {
++          switch (MoexConfig.instance().getRoundVideos()) {
++            case MoexConfig.START_WITH_FRONT:
++              view.setData(R.string.frontCamera);
++              break;
++            case MoexConfig.START_WITH_REAR:
++              view.setData(R.string.RearCamera);
++              break;
++            case MoexConfig.START_WITH_ASK:
++              view.setData(R.string.Ask);
++              break;
++          }
++        } else if (itemId == R.id.btn_headerAvatar) {
++          view.getToggler().setRadioEnabled(MoexConfig.headerAvatar, isUpdate);
++        }
++      }
++    };
++
++    adapter.setSliderChangeListener((wrapView, value, valueMax, valueIndex, isFinished) -> {
++      if (wrapView.getId() == R.id.btn_stickerSize) {
++        if (stickerPreview != null) {
++          stickerPreview.setHeightLocked(!isFinished);
++        }
++        MoexConfig.instance().setStickerSize(MoexConfig.STICKER_SIZE_MIN + valueIndex * MoexConfig.STICKER_SIZE_STEP);
++      }
++    });
++
++    ArrayList<ListItem> items = new ArrayList<>();
++    items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
++
++    switch (category) {
++      case CATEGORY_GENERAL:
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.GeneralMoexSettings));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_hideMessagesBadge, 0, R.string.hideMessagesBadge));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_headerText, 0, R.string.changeHeaderText));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_headerAvatar, 0, R.string.HeaderAvatar));
++        if (Config.EDGE_TO_EDGE_AVAILABLE) {
++          items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++          items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_toggleEdgeAnimSide, 0, R.string.RightSwipeEdgeAnimation).setLongId(Settings.SETTING_FLAG_FORCE_DEFAULT_ANIMATION_FOR_RIGHT_SWIPE_EDGE).setBoolValue(true));
++        }
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        if (Config.EDGE_TO_EDGE_AVAILABLE) {
++          items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.RightSwipeEdgeAnimationInfo));
++        }
++
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.ProfileOptions));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_showIdProfile, 0, R.string.showIdProfile));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_hidePhone, 0, R.string.hidePhoneNumber));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        break;
++      case CATEGORY_INTERFACE:
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.DrawerOptions));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_blurDrawer, 0, R.string.MoexBlurDrawer));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_darkenDrawer, 0, R.string.MoexDarkenDrawer));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_drawerItems, 0, R.string.DrawerItems));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.MoexChatsHeader));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_squareAvatar, 0, R.string.SquareAvatar));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_disableReactions, 0, R.string.DisableReactions));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.MoexHideButtons));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_hideMessagePanelButtons, 0, R.string.HideMessagePanelButtons));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_rearRounds, 0, R.string.SelectRoundVideos));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_channelBottomBar, 0, R.string.ChannelBottomBar));
++        break;
++      case CATEGORY_CHATS:
++        String[] stickerSizes = new String[(MoexConfig.STICKER_SIZE_MAX - MoexConfig.STICKER_SIZE_MIN) / MoexConfig.STICKER_SIZE_STEP + 1];
++        for (int i = 0; i < stickerSizes.length; i++) {
++          stickerSizes[i] = Lang.getString(R.string.StickerSizeDp, MoexConfig.STICKER_SIZE_MIN + i * MoexConfig.STICKER_SIZE_STEP);
++        }
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.MoexStickersCount));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_CUSTOM_SINGLE, R.id.stickerAppearancePreview));
++        items.add(new ListItem(ListItem.TYPE_SLIDER, R.id.btn_stickerSize, 0, R.string.FileSize, false)
++          .setSliderInfo(stickerSizes, (MoexConfig.stickerSize - MoexConfig.STICKER_SIZE_MIN) / MoexConfig.STICKER_SIZE_STEP));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_stickerShape, 0, R.string.StickerShape));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_stickerTimePosition, 0, R.string.StickerTimePosition));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        if (!tdlib.settings().useBubbles()) {
++          items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.StickerTimeBubblesOnly));
++        }
++
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.ActivityOptions));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_rememberOptions, 0, R.string.RememberOptions));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getMarkdownString(this, R.string.RememberOptionsInfo), false));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_silent, 0, R.string.SilentMessage));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_typingInstead, 0, R.string.TypingInstead));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getMarkdownString(this, R.string.TypingInsteadInfo), false));
++
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.AutoPauseMedia));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT_WITH_TOGGLER, R.id.btn_autoPauseMedia, 0, R.string.AutoPauseMedia));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.AutoPauseMediaHint));
++        break;
++      case CATEGORY_MISC:
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.ExperimentalOptions));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_changeSizeLimit, 0, R.string.changeSizeLimit));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getMarkdownString(this, R.string.changeSizeLimitInfo), false));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_allowTestDcLogin, 0, R.string.AllowTestDcLogin));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getMarkdownString(this, R.string.AllowTestDcLoginInfo), false));
++        break;
++      case CATEGORY_DRAWER:
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        for (int drawerItem : MoexConfig.instance().getDrawerOrder()) {
++          int iconRes, stringRes;
++          switch (drawerItem) {
++            case MoexConfig.DRAWER_ITEM_PROFILE:
++              iconRes = R.drawable.baseline_account_circle_24;
++              stringRes = R.string.ProfileOptions;
++              break;
++            case MoexConfig.DRAWER_ITEM_CONTACTS:
++              iconRes = R.drawable.baseline_perm_contact_calendar_24;
++              stringRes = R.string.Contacts;
++              break;
++            case MoexConfig.DRAWER_ITEM_ARCHIVE:
++              iconRes = R.drawable.baseline_archive_24;
++              stringRes = R.string.OpenArchive;
++              break;
++            case MoexConfig.DRAWER_ITEM_CALLS:
++              if (!Settings.instance().chatFoldersEnabled()) {
++                continue;
++              }
++              iconRes = R.drawable.baseline_call_24;
++              stringRes = R.string.Calls;
++              break;
++            case MoexConfig.DRAWER_ITEM_SAVED_MESSAGES:
++              iconRes = R.drawable.baseline_bookmark_24;
++              stringRes = R.string.SavedMessages;
++              break;
++            case MoexConfig.DRAWER_ITEM_QR_LOGIN:
++              iconRes = R.drawable.xt3000_baseline_qrcode_scan_24;
++              stringRes = R.string.ScanQR;
++              break;
++            case MoexConfig.DRAWER_ITEM_SETTINGS:
++              iconRes = R.drawable.baseline_settings_24;
++              stringRes = R.string.Settings;
++              break;
++            case MoexConfig.DRAWER_ITEM_MOEX_SETTINGS:
++              iconRes = R.drawable.templarian_baseline_flask_24;
++              stringRes = R.string.MoexSettings;
++              break;
++            case MoexConfig.DRAWER_ITEM_PROXY:
++              iconRes = R.drawable.baseline_security_24;
++              stringRes = R.string.Proxy;
++              break;
++            case MoexConfig.DRAWER_ITEM_HELP:
++              iconRes = R.drawable.baseline_help_24;
++              stringRes = R.string.Help;
++              break;
++            default:
++              continue;
++          }
++          if (items.get(items.size() - 1).getViewType() != ListItem.TYPE_SHADOW_TOP) {
++            items.add(new ListItem(ListItem.TYPE_SEPARATOR));
++          }
++          items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_drawerItem, iconRes, stringRes).setLongId(drawerItem));
++        }
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
++        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_night, R.drawable.baseline_brightness_2_24, R.string.NightMode).setLongId(MoexConfig.DRAWER_ITEM_NIGHT_MODE));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.HoldAndDragToReorder));
++        break;
++      default:
++        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.MoexCategories));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_GeneralMoexSettings, R.drawable.baseline_settings_24, R.string.GeneralMoexSettings));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
++        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_InterfaceMoexSettings, R.drawable.baseline_extension_24, R.string.InterfaceMoexSettings));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
++        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_ChatsMoexSettings, R.drawable.baseline_chat_bubble_24, R.string.ChatsMoexSettings));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
++        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_MiscMoexSettings, R.drawable.baseline_layers_24, R.string.Other));
++        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++        break;
++    }
++    adapter.setItems(items, false);
++    recyclerView.setAdapter(adapter);
++
++    if (category == CATEGORY_DRAWER) {
++      drawerTouchHelper = RemoveHelper.attach(recyclerView, new RemoveHelper.ExtendedCallback() {
++        @Override
++        public boolean isLongPressDragEnabled () {
++          return false;
++        }
++
++        @Override
++        public int makeDragFlags (RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder) {
++          return viewHolder.itemView.getId() == R.id.btn_drawerItem ? ItemTouchHelper.UP | ItemTouchHelper.DOWN : 0;
++        }
++
++        @Override
++        public boolean canDropOver (RecyclerView recyclerView, RecyclerView.ViewHolder current, RecyclerView.ViewHolder target) {
++          return target.itemView.getId() == R.id.btn_drawerItem;
++        }
++
++        @Override
++        public boolean onMove (RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder, RecyclerView.ViewHolder target) {
++          int fromPosition = viewHolder.getBindingAdapterPosition();
++          int toPosition = target.getBindingAdapterPosition();
++          if (fromPosition == RecyclerView.NO_POSITION || toPosition == RecyclerView.NO_POSITION || fromPosition == toPosition) {
++            return false;
++          }
++          adapter.moveItem(fromPosition, toPosition);
++          adapter.moveItem(fromPosition, toPosition > fromPosition ? toPosition - 1 : toPosition + 1);
++          return true;
++        }
++
++        @Override
++        public void onCompleteMovement (int fromPosition, int toPosition) {
++          IntList order = new IntList(adapter.getItems().size());
++          for (ListItem item : adapter.getItems()) {
++            if (item.getId() == R.id.btn_drawerItem) {
++              order.append((int) item.getLongId());
++            }
++          }
++          MoexConfig.instance().setDrawerOrder(order.get());
++        }
++
++        @Override
++        public boolean canRemove (RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder, int position) {
++          return false;
++        }
++
++        @Override
++        public void onRemove (RecyclerView.ViewHolder viewHolder) { }
++      });
++    }
++  }
++}
+\ No newline at end of file
+diff --git a/app/src/main/java/moe/kirao/mgx/ui/SettingsPasskeysController.java b/app/src/main/java/moe/kirao/mgx/ui/SettingsPasskeysController.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/ui/SettingsPasskeysController.java
+@@ -0,0 +1,139 @@
++package moe.kirao.mgx.ui;
++
++import android.content.Context;
++import android.os.Build;
++import android.view.View;
++import android.widget.Toast;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.component.base.SettingView;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.tool.Strings;
++import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.ui.ListItem;
++import org.thunderdog.challegram.ui.RecyclerViewController;
++import org.thunderdog.challegram.ui.SettingsAdapter;
++import org.thunderdog.challegram.v.CustomRecyclerView;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++import java.util.concurrent.TimeUnit;
++
++import me.vkryl.android.SdkVersion;
++import me.vkryl.core.StringUtils;
++import moe.kirao.mgx.utils.PasskeyUtils;
++import tgx.flavor.PasskeyCredentials;
++
++public class SettingsPasskeysController extends RecyclerViewController<TdApi.Passkey[]> implements View.OnClickListener {
++  public SettingsPasskeysController (Context context, Tdlib tdlib) {
++    super(context, tdlib);
++  }
++
++  @Override public int getId () {
++    return R.id.controller_passkeys;
++  }
++
++  @Override public CharSequence getName () {
++    return Lang.getString(R.string.Passkeys);
++  }
++
++  private SettingsAdapter adapter;
++  private final List<TdApi.Passkey> passkeys = new ArrayList<>();
++  private boolean isCreating;
++
++  @Override protected void onCreateView (Context context, CustomRecyclerView recyclerView) {
++    passkeys.addAll(Arrays.asList(getArgumentsStrict()));
++
++    adapter = new SettingsAdapter(this) {
++      @Override protected void setValuedSetting (ListItem item, SettingView view, boolean isUpdate) {
++        if (item.getId() == R.id.btn_passkey) {
++          TdApi.Passkey passkey = (TdApi.Passkey) item.getData();
++          view.setCustomEmoji(passkey.softwareIconCustomEmojiId);
++          view.setData(passkey.lastUsageDate != 0 ?
++            Lang.getString(R.string.PasskeyLastUsedOn, Lang.getDate(passkey.lastUsageDate, TimeUnit.SECONDS)) :
++            Lang.getString(R.string.PasskeyCreatedOn, Lang.getDate(passkey.additionDate, TimeUnit.SECONDS)));
++        } else if (item.getId() == R.id.btn_passkeyAdd) {
++          view.setEnabledAnimated(!isCreating, isUpdate);
++        }
++      }
++    };
++    adapter.setItems(buildItems(), false);
++    recyclerView.setAdapter(adapter);
++  }
++
++  private List<ListItem> buildItems () {
++    boolean isSupported = PasskeyUtils.isSupported(context);
++    boolean canAdd = isSupported && passkeys.size() < tdlib.options().loginPasskeyCountMax;
++    List<ListItem> items = new ArrayList<>();
++    items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
++    if (canAdd || !passkeys.isEmpty()) {
++      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++      for (TdApi.Passkey passkey : passkeys) {
++        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_passkey, R.drawable.baseline_vpn_key_24,
++          StringUtils.isEmpty(passkey.name) ? Lang.getString(R.string.PasskeyUnknown) : passkey.name).setData(passkey));
++        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
++      }
++      if (canAdd) {
++        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_passkeyAdd, R.drawable.baseline_add_24, R.string.Add));
++      } else {
++        items.remove(items.size() - 1);
++      }
++      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++    }
++    CharSequence info;
++    if (canAdd) {
++      info = Lang.getString(R.string.PasskeyInfo);
++    } else if (isSupported) {
++      info = Lang.getString(R.string.PasskeyLimitReached);
++    } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++      info = Lang.getString(R.string.AndroidVersionWarning, SdkVersion.getPrettyName(Build.VERSION_CODES.UPSIDE_DOWN_CAKE), Build.VERSION_CODES.UPSIDE_DOWN_CAKE);
++    } else {
++      info = Lang.getMarkdownString(this, R.string.PasskeyUnsupportedInfo);
++    }
++    items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, info, false));
++    if (isSupported) {
++      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
++      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_passkeySettings, R.drawable.baseline_settings_24, R.string.Settings));
++      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
++      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getMarkdownString(this, R.string.PasskeyUnsupportedInfo), false));
++    }
++    return items;
++  }
++
++  @Override public void onClick (View v) {
++    final int id = v.getId();
++    if (id == R.id.btn_passkeyAdd) {
++      if (isCreating || !PasskeyUtils.isSupported(context)) {
++        return;
++      }
++      isCreating = true;
++      adapter.updateValuedSettingById(R.id.btn_passkeyAdd);
++      PasskeyUtils.create(this, passkey -> {
++        isCreating = false;
++        if (passkey != null) {
++          passkeys.add(0, passkey);
++          adapter.setItems(buildItems(), false);
++          UI.showToast(R.string.PasskeyAdded, Toast.LENGTH_SHORT);
++        } else {
++          adapter.updateValuedSettingById(R.id.btn_passkeyAdd);
++        }
++      });
++    } else if (id == R.id.btn_passkey) {
++      TdApi.Passkey passkey = (TdApi.Passkey) ((ListItem) v.getTag()).getData();
++      showConfirm(Strings.getTitleAndText(Lang.getString(R.string.PasskeyDeleteTitle), Lang.getString(R.string.PasskeyDeleteText)),
++        Lang.getString(R.string.Delete), R.drawable.baseline_delete_forever_24, OptionColor.RED, () -> removePasskey(passkey));
++    } else if (id == R.id.btn_passkeySettings) {
++      PasskeyCredentials.openSettings(context);
++    }
++  }
++
++  private void removePasskey (TdApi.Passkey passkey) {
++    tdlib.send(new TdApi.RemoveLoginPasskey(passkey.id), ok -> runOnUiThreadOptional(() -> {
++      passkeys.remove(passkey);
++      adapter.setItems(buildItems(), false);
++    }), error -> runOnUiThreadOptional(() -> UI.showError(error)));
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/utils/AudioFocusHelper.java b/app/src/main/java/moe/kirao/mgx/utils/AudioFocusHelper.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/utils/AudioFocusHelper.java
+@@ -0,0 +1,75 @@
++package moe.kirao.mgx.utils;
++
++import android.content.Context;
++import android.media.AudioManager;
++
++import androidx.annotation.NonNull;
++
++import org.thunderdog.challegram.Log;
++import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.unsorted.AppContext;
++
++import moe.kirao.mgx.MoexConfig;
++
++public final class AudioFocusHelper {
++  private final int mediaType;
++  private final AudioManager.OnAudioFocusChangeListener listener;
++  private boolean focusHeld;
++
++  public AudioFocusHelper (int mediaType, @NonNull Runnable onFocusLost) {
++    this.mediaType = mediaType;
++    this.listener = focusChange -> {
++      switch (focusChange) {
++        case AudioManager.AUDIOFOCUS_LOSS:
++        case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
++        case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
++          if (focusHeld) {
++            abandon();
++            UI.post(onFocusLost);
++          }
++          break;
++      }
++    };
++  }
++
++  public void request () {
++    if (focusHeld || !MoexConfig.shouldAutoPauseFor(mediaType)) {
++      return;
++    }
++    AudioManager am = audioManager();
++    if (am == null) return;
++    int gainType = MoexConfig.autoPauseResumeSystemPlayback
++      ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
++      : AudioManager.AUDIOFOCUS_GAIN;
++    try {
++      focusHeld = am.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, gainType) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
++    } catch (Throwable t) {
++      Log.e("Unable to request audio focus", t);
++    }
++  }
++
++  public void abandon () {
++    if (!focusHeld) return;
++    focusHeld = false;
++    AudioManager am = audioManager();
++    if (am == null) return;
++    try {
++      am.abandonAudioFocus(listener);
++    } catch (Throwable t) {
++      Log.e("Unable to abandon audio focus", t);
++    }
++  }
++
++  public boolean isOtherAudioActive () {
++    if (!MoexConfig.shouldAutoPauseFor(mediaType)) {
++      return false;
++    }
++    AudioManager am = audioManager();
++    return am != null && am.isMusicActive();
++  }
++
++  private static AudioManager audioManager () {
++    Context ctx = AppContext.get();
++    return ctx != null ? (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE) : null;
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/utils/ChatUtils.java b/app/src/main/java/moe/kirao/mgx/utils/ChatUtils.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/utils/ChatUtils.java
+@@ -0,0 +1,95 @@
++package moe.kirao.mgx.utils;
++
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.tool.UI;
++
++import me.vkryl.core.StringUtils;
++import me.vkryl.core.lambda.RunnableData;
++
++public class ChatUtils {
++  private static final long SCRAPER_BOT_ID = 7424190611L;
++
++  public record AuthorInfo(long id, @Nullable String name, @Nullable String username) {
++    public @NonNull String displayText () {
++      if (name == null) return String.valueOf(id);
++      if (username != null) {
++        return String.join("\n", String.valueOf(id), name, '@' + username);
++      }
++      return String.join("\n", String.valueOf(id), name);
++    }
++  }
++
++  @Nullable
++  public static AuthorInfo resolveUserLocal (@NonNull Tdlib tdlib, long userId) {
++    TdApi.MessageSender sender = tdlib.sender(userId);
++    if (tdlib.senderName(sender).startsWith("User#")) return null;
++    String username = tdlib.senderUsername(sender);
++    return new AuthorInfo(userId, tdlib.senderName(sender), StringUtils.isEmptyOrBlank(username) ? null : username);
++  }
++
++  public static void processAuthorRequest (@NonNull Tdlib tdlib, long authorId, @NonNull RunnableData<AuthorInfo> after) {
++    Runnable request = () ->
++      tdlib.client().send(new TdApi.GetInlineQueryResults(SCRAPER_BOT_ID, tdlib.selfChatId(), null, String.valueOf(authorId), null), object -> {
++        if (object.getConstructor() != TdApi.InlineQueryResults.CONSTRUCTOR) return;
++        TdApi.InlineQueryResults results = (TdApi.InlineQueryResults) object;
++        if (results.results.length == 0) {
++          UI.post(() -> after.runWithData(new AuthorInfo(authorId, null, null)));
++          return;
++        }
++        String resultId = ((TdApi.InlineQueryResultArticle) results.results[0]).id;
++        tdlib.client().send(new TdApi.SendInlineQueryResultMessage(tdlib.selfChatId(), null, null, new TdApi.MessageSendOptions(null, false, false, false, false, 0, false, null, 0, 0, true), results.inlineQueryId, resultId, false), newMsg -> {
++          if (newMsg.getConstructor() != TdApi.Message.CONSTRUCTOR) return;
++          String text = ((TdApi.MessageText) ((TdApi.Message) newMsg).content).text.text;
++          AuthorInfo parsed = parseAuthorResponse(text);
++          UI.post(() -> after.runWithData(parsed != null ? parsed : new AuthorInfo(authorId, null, null)));
++        });
++      });
++    if (tdlib.senderName(tdlib.sender(SCRAPER_BOT_ID)).startsWith("User#")) {
++      tdlib.client().send(new TdApi.SearchPublicChat("tgdb_search_bot"), chat -> request.run());
++    } else {
++      request.run();
++    }
++  }
++
++  private static AuthorInfo parseAuthorResponse (@NonNull String text) {
++    long id = 0;
++    String name = null;
++    String username = null;
++    for (String line : text.split("\n")) {
++      if (line.startsWith("\uD83C\uDD94")) {
++        id = Long.parseLong(line.replaceAll("^.+?: ?", ""));
++      } else if (line.startsWith("\uD83C\uDFF7")) {
++        name = line.replaceAll("^.+?: ?", "");
++      } else if (line.startsWith("\uD83D\uDCE7")) {
++        username = line.replaceAll("^.+?: @?", "");
++      }
++    }
++    if (id == 0) return null;
++    return new AuthorInfo(id, name, username);
++  }
++
++  public static long extractAuthorId (long setId) {
++    long authorId = setId >> 32;
++
++    if (((setId >> 16) & 0xff) == 0x3f) {
++      authorId |= 0x800000000L;
++    }
++    if (((setId >> 24) & 0xff) != 0) {
++      authorId += 0x100000000L;
++    }
++    return authorId;
++  }
++
++  public static String getDCName (int dc) {
++    return switch (dc) {
++      case 1, 3 -> "Miami FL, USA";
++      case 2, 4 -> "Amsterdam, NL";
++      case 5 -> "Singapore, SG";
++      default -> null;
++    };
++  }
++}
+\ No newline at end of file
+diff --git a/app/src/main/java/moe/kirao/mgx/utils/MediaPlatformUtils.java b/app/src/main/java/moe/kirao/mgx/utils/MediaPlatformUtils.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/utils/MediaPlatformUtils.java
+@@ -0,0 +1,36 @@
++package moe.kirao.mgx.utils;
++
++import androidx.annotation.Nullable;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.data.TD;
++
++public class MediaPlatformUtils {
++  @Nullable
++  public static TdApi.FormattedText getPlatformText (TdApi.MessageContent content) {
++    String platform = detectPlatform(content);
++    if (platform == null) {
++      return null;
++    }
++    String text = Lang.getString(R.string.PhotoSentFrom, platform);
++    int start = text.indexOf(platform);
++    return new TdApi.FormattedText(text, start >= 0 ? new TdApi.TextEntity[] {
++      new TdApi.TextEntity(start, platform.length(), new TdApi.TextEntityTypeBold())
++    } : new TdApi.TextEntity[0]);
++  }
++
++  @Nullable
++  public static String detectPlatform (TdApi.MessageContent content) {
++    if (content.getConstructor() != TdApi.MessagePhoto.CONSTRUCTOR) {
++      return null;
++    }
++    TdApi.PhotoSize[] sizes = ((TdApi.MessagePhoto) content).photo.sizes;
++    if (sizes.length == 0) {
++      return null;
++    }
++    TdApi.File file = sizes[sizes.length - 1].photo;
++    return TD.isFileLoaded(file) ? SystemUtils.identifyFileHeader(file.local.path, 64) : null;
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/utils/NetworkUtils.java b/app/src/main/java/moe/kirao/mgx/utils/NetworkUtils.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/utils/NetworkUtils.java
+@@ -0,0 +1,57 @@
++package moe.kirao.mgx.utils;
++
++import androidx.annotation.Nullable;
++import androidx.annotation.WorkerThread;
++
++import org.json.JSONObject;
++
++import java.io.BufferedReader;
++import java.io.InputStreamReader;
++import java.net.HttpURLConnection;
++import java.net.InetAddress;
++import java.net.URL;
++import java.nio.charset.StandardCharsets;
++import java.util.Locale;
++
++import me.vkryl.core.StringUtils;
++
++public final class NetworkUtils {
++  private NetworkUtils () {}
++
++  /**
++   * Resolves a host to a localized country name via RIPEstat (RIPE NCC) over HTTPS.
++   */
++  @WorkerThread
++  @Nullable
++  public static String resolveCountryForHost (String host) {
++    if (StringUtils.isEmpty(host)) return null;
++    HttpURLConnection conn = null;
++    try {
++      InetAddress addr = InetAddress.getByName(host.trim());
++      if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.isSiteLocalAddress())
++        return null;
++      URL url = new URL("https://stat.ripe.net/data/maxmind-geo-lite/data.json?sourceapp=kaifogramx&resource=" + addr.getHostAddress());
++      conn = (HttpURLConnection) url.openConnection();
++      conn.setConnectTimeout(4000);
++      conn.setReadTimeout(4000);
++      if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
++      StringBuilder buf = new StringBuilder();
++      try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
++        String line;
++        while ((line = r.readLine()) != null) buf.append(line);
++      }
++      String code = new JSONObject(buf.toString())
++        .getJSONObject("data")
++        .getJSONArray("located_resources").getJSONObject(0)
++        .getJSONArray("locations").getJSONObject(0)
++        .getString("country");
++      if (code.length() != 2) return null;
++      String name = new Locale("", code).getDisplayCountry(Locale.getDefault());
++      return name.equalsIgnoreCase(code) ? null : name;
++    } catch (Throwable t) {
++      return null;
++    } finally {
++      if (conn != null) conn.disconnect();
++    }
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/utils/OEMUtils.java b/app/src/main/java/moe/kirao/mgx/utils/OEMUtils.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/utils/OEMUtils.java
+@@ -0,0 +1,50 @@
++package moe.kirao.mgx.utils;
++
++import android.annotation.SuppressLint;
++import android.os.Build;
++
++import org.thunderdog.challegram.config.Device;
++
++import java.lang.reflect.Field;
++
++public class OEMUtils {
++  public static boolean isMIUI () {
++    return Device.IS_XIAOMI;
++  }
++
++  public static final int ONEUI_40 = 40_000;
++  private static int oneUIVersion;
++  private static Boolean isOneUI;
++
++  @SuppressWarnings({"JavaReflectionMemberAccess", "DataFlowIssue"})
++  public static boolean isOneUI () {
++    if (isOneUI != null) {
++      return isOneUI;
++    }
++    try {
++      @SuppressLint("PrivateApi")
++      Field field = Build.VERSION.class.getDeclaredField("SEM_PLATFORM_INT");
++      field.setAccessible(true);
++      int semPlatformInt = (int) field.get(null);
++      if (semPlatformInt < 100_000) {
++        return false; // Samsung Experience
++      }
++      oneUIVersion = semPlatformInt - 90_000;
++      isOneUI = true;
++    } catch (Exception e) {
++      isOneUI = false;
++    }
++    return isOneUI;
++  }
++
++  public static boolean hasBuiltInClipboardToasts () {
++    return isOneUI() && getOneUIVersion() == ONEUI_40;
++  }
++
++  public static int getOneUIVersion () {
++    if (!isOneUI()) {
++      return 0;
++    }
++    return oneUIVersion;
++  }
++}
+\ No newline at end of file
+diff --git a/app/src/main/java/moe/kirao/mgx/utils/PasskeyUtils.java b/app/src/main/java/moe/kirao/mgx/utils/PasskeyUtils.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/utils/PasskeyUtils.java
+@@ -0,0 +1,171 @@
++package moe.kirao.mgx.utils;
++
++import android.content.Context;
++import android.os.CancellationSignal;
++import android.util.Base64;
++import android.widget.Toast;
++
++import androidx.annotation.StringRes;
++
++import org.drinkless.tdlib.TdApi;
++import org.json.JSONObject;
++import org.thunderdog.challegram.Log;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.U;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.navigation.ViewController;
++import org.thunderdog.challegram.telegram.Tdlib;
++import org.thunderdog.challegram.telegram.TdlibAccount;
++import org.thunderdog.challegram.telegram.TdlibManager;
++import org.thunderdog.challegram.tool.UI;
++
++import java.nio.charset.StandardCharsets;
++
++import me.vkryl.core.StringUtils;
++import me.vkryl.core.lambda.RunnableData;
++import tgx.flavor.PasskeyCredentials;
++
++public class PasskeyUtils {
++  public static final int FAILURE_CANCELLED = 0;
++  public static final int FAILURE_UNAVAILABLE = 1;
++  public static final int FAILURE_EXISTS = 2;
++  public static final int FAILURE_REFUSED = 3;
++  public static final int FAILURE_INVALID = 4;
++
++  public static boolean isSupported (Context context) {
++    return PasskeyCredentials.isAvailable(context);
++  }
++
++  public static void create (ViewController<?> context, RunnableData<TdApi.Passkey> after) {
++    RunnableData<TdApi.Passkey> done = passkey -> context.runOnUiThreadOptional(() -> after.runWithData(passkey));
++    context.tdlib().send(new TdApi.GetPasskeyParameters(), parameters -> UI.post(() -> {
++      JSONObject publicKey;
++      String origin, clientData;
++      try {
++        publicKey = new JSONObject(parameters.text).getJSONObject("publicKey");
++        origin = "https://" + publicKey.getJSONObject("rp").getString("id");
++        clientData = new JSONObject()
++          .put("type", "webauthn.create")
++          .put("challenge", publicKey.getString("challenge"))
++          .put("origin", origin)
++          .toString();
++      } catch (Exception e) {
++        Log.e("Cannot read passkey registration parameters", e);
++        UI.showToast(R.string.PasskeyInvalidResponse, Toast.LENGTH_SHORT);
++        done.runWithData(null);
++        return;
++      }
++
++      byte[] clientDataBytes = clientData.getBytes(StandardCharsets.UTF_8);
++      PasskeyCredentials.create(context.context(), publicKey.toString(), U.computeSHA256(clientDataBytes, 0, clientDataBytes.length), origin, registrationJson -> {
++        byte[] attestationObject;
++        try {
++          JSONObject json = new JSONObject(registrationJson);
++          attestationObject = Base64.decode(json.getJSONObject("response").getString("attestationObject"), Base64.URL_SAFE);
++        } catch (Exception e) {
++          Log.e("Cannot read passkey registration response", e);
++          UI.showToast(R.string.PasskeyInvalidResponse, Toast.LENGTH_SHORT);
++          done.runWithData(null);
++          return;
++        }
++        context.tdlib().send(new TdApi.AddLoginPasskey(clientData, attestationObject), done, error -> {
++          UI.showError(error);
++          done.runWithData(null);
++        });
++      }, failure -> {
++        switch (failure) {
++          case FAILURE_UNAVAILABLE, FAILURE_REFUSED -> showUnavailable(context, R.string.PasskeyUnsupportedTitle, R.string.PasskeyUnsupportedInfo);
++          case FAILURE_EXISTS -> UI.showToast(R.string.PasskeyExists, Toast.LENGTH_SHORT);
++          case FAILURE_INVALID -> UI.showToast(R.string.PasskeyInvalidResponse, Toast.LENGTH_SHORT);
++        }
++        done.runWithData(null);
++      });
++    }), error -> {
++      UI.showError(error);
++      done.runWithData(null);
++    });
++  }
++
++  public static Runnable login (ViewController<?> context, boolean silent, Runnable after) {
++    Tdlib tdlib = context.tdlib();
++    Runnable done = () -> context.runOnUiThreadOptional(after);
++    CancellationSignal cancellationSignal = new CancellationSignal();
++    tdlib.awaitReadyOrWaitingForData(() -> tdlib.send(new TdApi.GetAuthenticationPasskeyParameters(), parameters -> UI.post(() -> {
++      if (cancellationSignal.isCanceled()) {
++        return;
++      }
++      JSONObject publicKey;
++      String origin, clientData;
++      try {
++        publicKey = new JSONObject(parameters.text).getJSONObject("publicKey");
++        origin = "https://" + publicKey.getString("rpId");
++        clientData = new JSONObject()
++          .put("type", "webauthn.get")
++          .put("challenge", publicKey.getString("challenge"))
++          .put("origin", origin)
++          .toString();
++      } catch (Exception e) {
++        Log.e("Cannot read passkey login parameters", e);
++        if (!silent) {
++          UI.showToast(R.string.PasskeyInvalidResponse, Toast.LENGTH_SHORT);
++        }
++        done.run();
++        return;
++      }
++
++      byte[] clientDataBytes = clientData.getBytes(StandardCharsets.UTF_8);
++      PasskeyCredentials.get(context.context(), publicKey.toString(), U.computeSHA256(clientDataBytes, 0, clientDataBytes.length), origin, silent, cancellationSignal, authenticationJson -> {
++        String credentialId;
++        byte[] authenticatorData, signature, userHandle;
++        try {
++          JSONObject json = new JSONObject(authenticationJson);
++          credentialId = json.getString("id");
++          JSONObject assertion = json.getJSONObject("response");
++          authenticatorData = Base64.decode(assertion.getString("authenticatorData"), Base64.URL_SAFE);
++          signature = Base64.decode(assertion.getString("signature"), Base64.URL_SAFE);
++          userHandle = Base64.decode(assertion.getString("userHandle"), Base64.URL_SAFE);
++        } catch (Exception e) {
++          Log.e("Cannot read passkey login response", e);
++          UI.showToast(R.string.PasskeyInvalidResponse, Toast.LENGTH_SHORT);
++          done.run();
++          return;
++        }
++        String[] handle = new String(userHandle, StandardCharsets.UTF_8).split(":");
++        long userId = handle.length == 2 ? StringUtils.parseLong(handle[1]) : 0;
++        int existingAccountId = userId != 0 ? tdlib.context().hasAccountWithUserId(userId, tdlib.account().isDebug()) : TdlibAccount.NO_ID;
++        if (existingAccountId != TdlibAccount.NO_ID) {
++          tdlib.context().changePreferredAccountId(existingAccountId, TdlibManager.SWITCH_REASON_EXISTING_NUMBER, success -> done.run());
++          return;
++        }
++        tdlib.send(new TdApi.CheckAuthenticationPasskey(credentialId, clientData, authenticatorData, signature, userHandle), ok -> done.run(), error -> {
++          UI.showError(error);
++          done.run();
++        });
++      }, failure -> {
++        // An unreadable answer comes from a passkey the user picked, so it is explained even then.
++        if (failure == FAILURE_INVALID) {
++          UI.showToast(R.string.PasskeyInvalidResponse, Toast.LENGTH_SHORT);
++        } else if (!silent && (failure == FAILURE_UNAVAILABLE || failure == FAILURE_REFUSED)) {
++          showUnavailable(context, R.string.PasskeyUnsupportedTitle, R.string.PasskeyUnsupportedInfo);
++        }
++        done.run();
++      });
++    }), error -> {
++      if (cancellationSignal.isCanceled()) {
++        return;
++      }
++      if (!silent) {
++        UI.showError(error);
++      }
++      done.run();
++    }));
++    return cancellationSignal::cancel;
++  }
++
++  private static void showUnavailable (ViewController<?> context, @StringRes int title, @StringRes int info) {
++    if (!context.isDestroyed()) {
++      context.openAlert(title, Lang.getMarkdownString(context, info), Lang.getOK(),
++        (dialog, which) -> dialog.dismiss(), ViewController.ALERT_HAS_LINKS | ViewController.ALERT_NO_CANCEL);
++    }
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/utils/RecentChannelsTracker.java b/app/src/main/java/moe/kirao/mgx/utils/RecentChannelsTracker.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/utils/RecentChannelsTracker.java
+@@ -0,0 +1,51 @@
++package moe.kirao.mgx.utils;
++
++import androidx.annotation.NonNull;
++
++import org.thunderdog.challegram.telegram.Tdlib;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++
++public final class RecentChannelsTracker {
++  public static final int MAX_ENTRIES = 5;
++
++  private static final Map<Integer, LinkedHashMap<Long, Long>> RECENT_CHANNELS_HISTORY = new java.util.HashMap<>();
++
++  private RecentChannelsTracker () {}
++
++  public static void onChatOpened (@NonNull Tdlib tdlib, long chatId) {
++    if (chatId == 0 || !tdlib.isChannel(chatId)) {
++      return;
++    }
++    final int accountId = tdlib.id();
++    synchronized (RECENT_CHANNELS_HISTORY) {
++      LinkedHashMap<Long, Long> history = RECENT_CHANNELS_HISTORY.get(accountId);
++      if (history == null) {
++        history = new LinkedHashMap<>(MAX_ENTRIES + 1, 1f, false);
++        RECENT_CHANNELS_HISTORY.put(accountId, history);
++      }
++      history.remove(chatId);
++      history.put(chatId, System.currentTimeMillis());
++      while (history.size() > MAX_ENTRIES) {
++        history.remove(history.keySet().iterator().next());
++      }
++    }
++  }
++
++  @NonNull
++  public static List<Long> getRecent (@NonNull Tdlib tdlib) {
++    synchronized (RECENT_CHANNELS_HISTORY) {
++      LinkedHashMap<Long, Long> history = RECENT_CHANNELS_HISTORY.get(tdlib.id());
++      if (history == null || history.isEmpty()) {
++        return Collections.emptyList();
++      }
++      List<Long> ordered = new ArrayList<>(history.keySet());
++      Collections.reverse(ordered);
++      return ordered;
++    }
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/utils/SystemUtils.java b/app/src/main/java/moe/kirao/mgx/utils/SystemUtils.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/utils/SystemUtils.java
+@@ -0,0 +1,282 @@
++package moe.kirao.mgx.utils;
++
++import android.annotation.TargetApi;
++import android.content.ActivityNotFoundException;
++import android.content.ClipData;
++import android.content.ClipboardManager;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.PackageManager;
++import android.content.pm.ResolveInfo;
++import android.net.ConnectivityManager;
++import android.net.Network;
++import android.net.NetworkCapabilities;
++import android.net.NetworkInfo;
++import android.net.NetworkRequest;
++import android.net.Uri;
++import android.os.Build;
++import android.os.Parcelable;
++import android.util.Base64;
++import android.widget.Toast;
++
++import androidx.annotation.Nullable;
++import androidx.annotation.StringRes;
++import androidx.core.util.Pair;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.BaseActivity;
++import org.thunderdog.challegram.FileProvider;
++import org.thunderdog.challegram.Log;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.U;
++import org.thunderdog.challegram.config.Config;
++import org.thunderdog.challegram.core.Background;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.data.TD;
++import org.thunderdog.challegram.tool.UI;
++import org.thunderdog.challegram.unsorted.AppContext;
++import org.thunderdog.challegram.util.Permissions;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.IOException;
++import java.util.ArrayList;
++import java.util.List;
++
++import me.vkryl.core.StringUtils;
++
++public class SystemUtils {
++  static ArrayList<Pair<String, String>> headers = new ArrayList<>() {{
++    add(new Pair<>("FFD8FFE000104A46494600010101006000600000FFDB0043000403030403030404030405040405060A07060606060D090A080A0F0D10100F0D0F0E1113181411", "Desktop"));
++    add(new Pair<>("FFD8FFE000104A46494600010101004800480000FFE202184943435F50524F46494C4500010100000208", "Web, K"));
++    add(new Pair<>("FFD8FFE000104A46494600010100000100010000FFE202184943435F50524F46494C450001010000020800000000043000006D6E74725247422058595A2007E0", "Android"));
++    add(new Pair<>("FFD8FFE000104A46494600010101004800480000FFE201D84943435F50524F46494C45000101000001C800000000043000006D6E74725247422058595A2007E0", "Android"));
++    add(new Pair<>("FFD8FFE000104A46494600010100000100010000FFE201D84943435F50524F46494C45000101000001C800000000043000006D6E74725247422058595A2007E0", "Android"));
++    add(new Pair<>("FFD8FFE000104A46494600010100000100010000FFDB004300090607080706090807080A0A090B0D160F0D0C0C0D1B14151016201D2222201D1F1F2428342C24", "iOS"));
++    add(new Pair<>("FFD8FFE000104A46494600010100000100010000FFDB004300080606070605080707070909080A0C140D0C0B0B0C1912130F141D1A1F1E1D1A1C1C20242E2720", "macOS"));
++    add(new Pair<>("FFD8FFE000104A46494600010101004800480000FFE201DB4943435F50524F46494C45000101000001CB00000000024000006D6E74725247422058595A200000", "macOS"));
++  }};
++
++  public static boolean shouldShowClipboardToast () {
++    return ((Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) || OEMUtils.isMIUI()) && ((Build.VERSION.SDK_INT < Build.VERSION_CODES.S) || !OEMUtils.hasBuiltInClipboardToasts());
++  }
++
++  public static void copyFileToClipboard (TdApi.File file, @StringRes int toast) {
++    try {
++      ClipboardManager clipboard = (ClipboardManager) AppContext.get().getSystemService(Context.CLIPBOARD_SERVICE);
++      if (clipboard != null) {
++        ClipData clip = ClipData.newUri(AppContext.get().getContentResolver(), "image", getUri(file.local.path));
++        clipboard.setPrimaryClip(clip);
++        if (shouldShowClipboardToast()) {
++          UI.showToast(toast, Toast.LENGTH_SHORT);
++        }
++      }
++    } catch (Exception e) {
++      Log.e(e);
++    }
++  }
++
++  public static void saveFileToGallery (BaseActivity context, List<TD.DownloadedFile> files) {
++    try {
++      if (context.permissions().requestWriteExternalStorage(Permissions.WriteType.GALLERY, granted -> {
++        if (granted) {
++          saveFileToGallery(context, files);
++        }
++      })) {
++        return;
++      }
++      Background.instance().post(() -> {
++        int savedCount = 0;
++        for (TD.DownloadedFile file : files) {
++          if (file.getMimeType().startsWith("image/")) {
++            if (U.copyToGalleryImpl(file.getPath(), U.TYPE_PHOTO, null)) {
++              savedCount++;
++            }
++          } else if (file.getMimeType().startsWith("video/")) {
++            if (U.copyToGalleryImpl(file.getPath(), U.TYPE_VIDEO, null)) {
++              savedCount++;
++            }
++          }
++        }
++        if (savedCount > 0) {
++          if (savedCount == 1) {
++            String mime = files.get(0).getMimeType();
++            if (mime.startsWith("image/")) {
++              UI.showToast(R.string.PhotoHasBeenSavedToGallery, Toast.LENGTH_SHORT);
++            } else if (mime.startsWith("video/")) {
++              UI.showToast(R.string.VideoHasBeenSavedToGallery, Toast.LENGTH_SHORT);
++            } else {
++              UI.showToast(R.string.GifHasBeenSavedToGallery, Toast.LENGTH_SHORT);
++            }
++          } else {
++            UI.showToast(Lang.pluralBold(R.string.SavedXFiles, savedCount), Toast.LENGTH_SHORT);
++          }
++        }
++      });
++    } catch (Exception e) {
++      Log.e(e);
++    }
++  }
++
++  public static void saveFileToGallery (BaseActivity context, String path) {
++    try {
++      if (context.permissions().requestWriteExternalStorage(Permissions.WriteType.GALLERY, granted -> {
++        if (granted) {
++          saveFileToGallery(context, path);
++        }
++      })) {
++        return;
++      }
++      Background.instance().post(() -> {
++        String mime = U.resolveMimeType(path);
++        if (mime.startsWith("image/")) {
++          if (U.copyToGalleryImpl(path, U.TYPE_PHOTO, null)) {
++            UI.showToast(R.string.PhotoHasBeenSavedToGallery, Toast.LENGTH_SHORT);
++          }
++        } else if (mime.startsWith("video/")) {
++          if (U.copyToGalleryImpl(path, U.TYPE_VIDEO, null)) {
++            UI.showToast(R.string.VideoHasBeenSavedToGallery, Toast.LENGTH_SHORT);
++          }
++        }
++      });
++    } catch (Exception e) {
++      Log.e(e);
++    }
++  }
++
++  public static Uri getUri (String path) {
++    return FileProvider.getUriForFile(AppContext.get(), Config.FILE_PROVIDER_AUTHORITY, new File(path));
++  }
++
++  public static boolean openInOtherApp (Uri uri) {
++    BaseActivity context = UI.getUiContext();
++    if (context == null) {
++      return false;
++    }
++    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
++    List<String> packageNames = new ArrayList<>();
++    List<Intent> targetIntents = new ArrayList<>();
++    for (ResolveInfo info : context.getPackageManager().queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)) {
++      String packageName = info.activityInfo.packageName;
++      if (!packageName.equals(context.getPackageName()) && !packageNames.contains(packageName)) {
++        packageNames.add(packageName);
++        targetIntents.add(new Intent(intent).setPackage(packageName));
++      }
++    }
++    if (targetIntents.isEmpty()) {
++      return false;
++    }
++    Intent targetIntent = targetIntents.remove(0);
++    if (!targetIntents.isEmpty()) {
++      targetIntent = Intent.createChooser(targetIntent, Lang.getString(R.string.OpenInExternalApp));
++      targetIntent.putExtra(Intent.EXTRA_INITIAL_INTENTS, targetIntents.toArray(new Parcelable[0]));
++    }
++    try {
++      context.startActivity(targetIntent);
++      return true;
++    } catch (ActivityNotFoundException e) {
++      Log.w("Cannot open uri: %s", e, uri);
++      return false;
++    }
++  }
++
++  @Nullable
++  public static String identifyFileHeader (String filePath, int headerSize) {
++    byte[] byteArray;
++    try {
++      byteArray = extractFileHeader(filePath, headerSize);
++      String hex = U.bytesToHex(byteArray);
++      for (Pair<String, String> pair : headers) {
++        if (hex.startsWith(pair.first))
++          return pair.second;
++      }
++    } catch (IOException ignore) {}
++    return null;
++  }
++
++  private static byte[] extractFileHeader (String path, int endByte) throws IOException {
++    File file = new File(path);
++    byte[] buffer = new byte[endByte];
++    try (FileInputStream inputStream = new FileInputStream(file)) {
++      int bytesRead = inputStream.read(buffer);
++      if (bytesRead < 1) return null;
++    }
++    return buffer;
++  }
++
++  public static int getDcIdFromRemoteId (@Nullable String remoteId) {
++    if (StringUtils.isEmptyOrBlank(remoteId)) {
++      return 0;
++    }
++    try {
++      byte[] data = rleDecode(Base64.decode(remoteId, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP));
++      if (data.length < 8) {
++        return 0;
++      }
++      int dcId = (data[4] & 0xFF) | ((data[5] & 0xFF) << 8) | ((data[6] & 0xFF) << 16) | ((data[7] & 0xFF) << 24);
++      return (dcId >= 1 && dcId <= 5) ? dcId : 0;
++    } catch (Exception ignored) {
++      return 0;
++    }
++  }
++
++  private static byte[] rleDecode (byte[] input) {
++    ByteArrayOutputStream out = new ByteArrayOutputStream(input.length);
++    for (int i = 0; i < input.length; i++) {
++      if (input[i] == 0 && i + 1 < input.length) {
++        int count = input[++i] & 0xFF;
++        for (int j = 0; j < count; j++) {
++          out.write(0);
++        }
++      } else {
++        out.write(input[i]);
++      }
++    }
++    return out.toByteArray();
++  }
++
++  public static boolean isVpnActive () {
++    try {
++      ConnectivityManager cm = (ConnectivityManager) AppContext.get().getSystemService(Context.CONNECTIVITY_SERVICE);
++      if (cm == null) {
++        return false;
++      }
++      Network network = cm.getActiveNetwork();
++      if (network == null) {
++        return false;
++      }
++      NetworkCapabilities caps = cm.getNetworkCapabilities(network);
++      return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
++    } catch (Throwable t) {
++      Log.e("Unable to detect VPN", t);
++    }
++    return false;
++  }
++
++  public static void registerVpnStateListener (Runnable onChanged) {
++    try {
++      ConnectivityManager cm = (ConnectivityManager) AppContext.get().getSystemService(Context.CONNECTIVITY_SERVICE);
++      if (cm == null) {
++        return;
++      }
++      NetworkRequest request = new NetworkRequest.Builder()
++        .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
++        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
++        .build();
++      cm.registerNetworkCallback(request, new ConnectivityManager.NetworkCallback() {
++        @Override
++        public void onAvailable (Network network) {
++          UI.post(onChanged);
++        }
++
++        @Override
++        public void onLost (Network network) {
++          UI.post(onChanged);
++        }
++      });
++    } catch (Throwable t) {
++      Log.e("Unable to register VPN state listener", t);
++    }
++  }
++}
+diff --git a/app/src/main/java/moe/kirao/mgx/widget/StickerChatPreviewView.java b/app/src/main/java/moe/kirao/mgx/widget/StickerChatPreviewView.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/moe/kirao/mgx/widget/StickerChatPreviewView.java
+@@ -0,0 +1,74 @@
++package moe.kirao.mgx.widget;
++
++import android.view.MotionEvent;
++import android.view.ViewGroup;
++
++import androidx.recyclerview.widget.RecyclerView;
++
++import org.thunderdog.challegram.data.TGMessage;
++import org.thunderdog.challegram.navigation.ViewController;
++import org.thunderdog.challegram.tool.Screen;
++import org.thunderdog.challegram.ui.MessagesController;
++
++import java.util.ArrayList;
++
++import me.vkryl.android.widget.FrameLayoutFix;
++import moe.kirao.mgx.MoexConfig;
++
++public class StickerChatPreviewView extends FrameLayoutFix {
++  private final MessagesController controller;
++  private boolean heightLocked;
++
++  public StickerChatPreviewView (ViewController<?> parent) {
++    super(parent.context());
++    setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
++    setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
++
++    controller = new MessagesController(parent.context(), parent.tdlib());
++    controller.setParentWrapper(parent);
++    controller.setArguments(new MessagesController.Arguments(MessagesController.PREVIEW_MODE_STICKER_APPEARANCE, null, null));
++    addView(controller.getValue(), FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
++    parent.addDestroyListener(controller::destroy);
++
++    controller.getManager().getAdapter().registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
++      @Override
++      public void onChanged () {
++        requestLayout();
++      }
++
++      @Override
++      public void onItemRangeInserted (int positionStart, int itemCount) {
++        requestLayout();
++      }
++    });
++  }
++
++  public void setHeightLocked (boolean heightLocked) {
++    if (this.heightLocked != heightLocked) {
++      this.heightLocked = heightLocked;
++      if (!heightLocked) {
++        requestLayout();
++      }
++    }
++  }
++
++  @Override
++  protected void onMeasure (int widthMeasureSpec, int heightMeasureSpec) {
++    int height = heightLocked ? getMeasuredHeight() : 0;
++    if (height == 0) {
++      ArrayList<TGMessage> messages = controller.getManager().getAdapter().getItems();
++      if (messages != null) {
++        for (TGMessage message : messages) {
++          height += message.getHeight();
++        }
++      }
++      height = height != 0 ? height + Screen.dp(6f) : Screen.dp(MoexConfig.stickerSize + 100);
++    }
++    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
++  }
++
++  @Override
++  public boolean dispatchTouchEvent (MotionEvent event) {
++    return false;
++  }
++}
+diff --git a/app/src/preMarshmallow/kotlin/tgx/flavor/PasskeyCredentials.kt b/app/src/preMarshmallow/kotlin/tgx/flavor/PasskeyCredentials.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/preMarshmallow/kotlin/tgx/flavor/PasskeyCredentials.kt
+@@ -0,0 +1,40 @@
++@file:JvmName("PasskeyCredentials")
++
++package tgx.flavor
++
++import android.content.Context
++import android.os.CancellationSignal
++import me.vkryl.core.lambda.RunnableData
++import me.vkryl.core.lambda.RunnableInt
++
++// androidx.credentials needs minSdk 23, and passkeys need API 34 anyway, so these flavors have none.
++
++fun isAvailable(context: Context): Boolean = false
++
++fun openSettings(context: Context) {
++  error("Unsupported")
++}
++
++fun create(
++  context: Context,
++  requestJson: String,
++  clientDataHash: ByteArray,
++  origin: String,
++  onSuccess: RunnableData<String>,
++  onFailure: RunnableInt
++) {
++  error("Unsupported")
++}
++
++fun get(
++  context: Context,
++  requestJson: String,
++  clientDataHash: ByteArray,
++  origin: String,
++  immediateOnly: Boolean,
++  cancellationSignal: CancellationSignal,
++  onSuccess: RunnableData<String>,
++  onFailure: RunnableInt
++) {
++  error("Unsupported")
++}
+diff --git a/app/src/sinceMarshmallow/kotlin/tgx/flavor/PasskeyCredentials.kt b/app/src/sinceMarshmallow/kotlin/tgx/flavor/PasskeyCredentials.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/sinceMarshmallow/kotlin/tgx/flavor/PasskeyCredentials.kt
+@@ -0,0 +1,128 @@
++@file:JvmName("PasskeyCredentials")
++
++package tgx.flavor
++
++import android.app.PendingIntent
++import android.content.Context
++import android.os.Build
++import android.os.CancellationSignal
++import androidx.core.content.ContextCompat
++import androidx.credentials.CreateCredentialResponse
++import androidx.credentials.CreatePublicKeyCredentialRequest
++import androidx.credentials.CreatePublicKeyCredentialResponse
++import androidx.credentials.CredentialManager
++import androidx.credentials.CredentialManagerCallback
++import androidx.credentials.GetCredentialRequest
++import androidx.credentials.GetCredentialResponse
++import androidx.credentials.GetPublicKeyCredentialOption
++import androidx.credentials.PublicKeyCredential
++import androidx.credentials.exceptions.CreateCredentialCancellationException
++import androidx.credentials.exceptions.CreateCredentialException
++import androidx.credentials.exceptions.CreateCredentialInterruptedException
++import androidx.credentials.exceptions.CreateCredentialNoCreateOptionException
++import androidx.credentials.exceptions.GetCredentialCancellationException
++import androidx.credentials.exceptions.GetCredentialException
++import androidx.credentials.exceptions.GetCredentialInterruptedException
++import androidx.credentials.exceptions.NoCredentialException
++import androidx.credentials.exceptions.domerrors.InvalidStateError
++import androidx.credentials.exceptions.domerrors.NotAllowedError
++import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
++import androidx.credentials.exceptions.publickeycredential.GetPublicKeyCredentialDomException
++import me.vkryl.core.lambda.RunnableData
++import me.vkryl.core.lambda.RunnableInt
++import moe.kirao.mgx.utils.PasskeyUtils
++import org.thunderdog.challegram.Log
++
++fun isAvailable(context: Context): Boolean =
++  Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
++    context.getSystemService(android.credentials.CredentialManager::class.java) != null
++
++fun openSettings(context: Context) {
++  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++    try {
++      CredentialManager.create(context).createSettingsPendingIntent().send()
++    } catch (e: PendingIntent.CanceledException) {
++      Log.e("Cannot open credential provider settings", e)
++    }
++  }
++}
++
++fun create(
++  context: Context,
++  requestJson: String,
++  clientDataHash: ByteArray,
++  origin: String,
++  onSuccess: RunnableData<String>,
++  onFailure: RunnableInt
++) {
++  val request = try {
++    CreatePublicKeyCredentialRequest(requestJson = requestJson, clientDataHash = clientDataHash, origin = origin)
++  } catch (e: IllegalArgumentException) {
++    Log.e("Passkey registration parameters rejected", e)
++    onFailure.runWithInt(PasskeyUtils.FAILURE_INVALID)
++    return
++  }
++  CredentialManager.create(context).createCredentialAsync(context, request, null, ContextCompat.getMainExecutor(context),
++    object : CredentialManagerCallback<CreateCredentialResponse, CreateCredentialException> {
++      override fun onResult(result: CreateCredentialResponse) {
++        if (result is CreatePublicKeyCredentialResponse) {
++          onSuccess.runWithData(result.registrationResponseJson)
++        } else {
++          onFailure.runWithInt(PasskeyUtils.FAILURE_INVALID)
++        }
++      }
++
++      override fun onError(e: CreateCredentialException) {
++        onFailure.runWithInt(when {
++          e is CreateCredentialCancellationException || e is CreateCredentialInterruptedException -> PasskeyUtils.FAILURE_CANCELLED
++          e is CreateCredentialNoCreateOptionException -> PasskeyUtils.FAILURE_UNAVAILABLE
++          e is CreatePublicKeyCredentialDomException && e.domError is InvalidStateError -> PasskeyUtils.FAILURE_EXISTS
++          // WebAuthn reports a dismissed or timed out prompt this way; a refused origin is a SecurityError.
++          else -> {
++            Log.e("Passkey creation refused: %s", e, e.type)
++            PasskeyUtils.FAILURE_REFUSED
++          }
++        })
++      }
++    })
++}
++
++fun get(
++  context: Context,
++  requestJson: String,
++  clientDataHash: ByteArray,
++  origin: String,
++  immediateOnly: Boolean,
++  cancellationSignal: CancellationSignal,
++  onSuccess: RunnableData<String>,
++  onFailure: RunnableInt
++) {
++  val request = GetCredentialRequest.Builder()
++    .addCredentialOption(GetPublicKeyCredentialOption(requestJson, clientDataHash))
++    .setOrigin(origin)
++    .setPreferImmediatelyAvailableCredentials(immediateOnly)
++    .build()
++  CredentialManager.create(context).getCredentialAsync(context, request, cancellationSignal, ContextCompat.getMainExecutor(context),
++    object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
++      override fun onResult(result: GetCredentialResponse) {
++        val credential = result.credential
++        if (credential is PublicKeyCredential) {
++          onSuccess.runWithData(credential.authenticationResponseJson)
++        } else {
++          onFailure.runWithInt(PasskeyUtils.FAILURE_INVALID)
++        }
++      }
++
++      override fun onError(e: GetCredentialException) {
++        onFailure.runWithInt(when {
++          e is GetCredentialCancellationException || e is GetCredentialInterruptedException -> PasskeyUtils.FAILURE_CANCELLED
++          e is NoCredentialException -> PasskeyUtils.FAILURE_UNAVAILABLE
++          e is GetPublicKeyCredentialDomException && e.domError is NotAllowedError -> PasskeyUtils.FAILURE_CANCELLED
++          else -> {
++            Log.e("Passkey login refused: %s", e, e.type)
++            PasskeyUtils.FAILURE_REFUSED
++          }
++        })
++      }
++    })
++}

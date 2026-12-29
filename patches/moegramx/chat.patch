@@ -1,0 +1,2499 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Integrate chat controls, message details and previews
+
+Port the changes from moeCrafters/moeGramX to Telegram X FOSS 1840.
+Keep the FOSS plugin and service configuration when resolving overlaps.
+
+Upstream-base: 65d87dec04e77f9fe7307e9e7c3bb37c5cbb9364
+Upstream-commit: adcc1d8b4dc25e80d64799dc83b304f2d749cac6
+Upstream-authors: Kira Roubin, immat0x1, Vladislav Opolev
+Assisted-by: gpt-6.3 astra medium
+
+Keep the local deletion label with the configurable message timestamps.
+---
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaBottomFilesController.java b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaBottomFilesController.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaBottomFilesController.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaBottomFilesController.java
+@@ -66,6 +66,7 @@ import org.thunderdog.challegram.ui.SettingsAdapter;
+ import org.thunderdog.challegram.unsorted.AppContext;
+ import org.thunderdog.challegram.util.HapticMenuHelper;
+ import org.thunderdog.challegram.util.Permissions;
++import org.thunderdog.challegram.BuildConfig;
+ 
+ import java.io.File;
+ import java.io.IOException;
+@@ -285,7 +286,7 @@ public class MediaBottomFilesController extends MediaBottomBaseController<Void>
+     boolean downloadsEmpty = false;
+     if (context.permissions().canManageStorage()) {
+       try {
+-        File file = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
++        File file = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), BuildConfig.PROJECT_NAME);
+         if (file.exists() && file.isDirectory()) {
+           File[] files = file.listFiles();
+           if (files != null && !(downloadsEmpty = files.length == 0)) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaBottomGalleryController.java b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaBottomGalleryController.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/attach/MediaBottomGalleryController.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/attach/MediaBottomGalleryController.java
+@@ -75,6 +75,7 @@ import me.vkryl.android.widget.FrameLayoutFix;
+ import me.vkryl.core.lambda.CancellableRunnable;
+ import tgx.td.ChatId;
+ import tgx.td.Td;
++import moe.kirao.mgx.MoexConfig;
+ 
+ public class MediaBottomGalleryController extends MediaBottomBaseController<MediaBottomGalleryController.Arguments> implements Media.GalleryCallback, MediaGalleryAdapter.Callback, Menu, View.OnClickListener, MediaBottomGalleryBucketAdapter.Callback, MediaViewDelegate, MediaSelectDelegate, MediaSendDelegate {
+   public static class Arguments {
+@@ -233,7 +234,7 @@ public class MediaBottomGalleryController extends MediaBottomBaseController<Medi
+       loadGalleryPhotos(null);
+     }
+ 
+-    if (mediaLayout.needCameraButton()) {
++    if (MoexConfig.disableCameraButton || mediaLayout.needCameraButton()) {
+       cameraBadgeView = new CircleCounterBadgeView(this, R.id.btn_camera, this::onCameraButtonClick, null);
+       cameraBadgeView.init(R.drawable.deproko_baseline_camera_26, 48f, 4f, ColorId.circleButtonChat, ColorId.circleButtonChatIcon);
+       cameraBadgeView.setLayoutParams(FrameLayoutFix.newParams(Screen.dp(CircleCounterBadgeView.BUTTON_WRAPPER_WIDTH), Screen.dp(74f), Gravity.BOTTOM | Gravity.RIGHT, 0, 0, Screen.dp(12), Screen.dp(12) + mediaLayout.getCameraButtonOffset()));
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/base/SettingView.java b/app/src/main/java/org/thunderdog/challegram/component/base/SettingView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/base/SettingView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/base/SettingView.java
+@@ -465,6 +465,15 @@ public class SettingView extends FrameLayoutFix implements FactorAnimator.Target
+     emojiStatusHelper.updateEmoji(user, TextColorSets.Regular.NORMAL);
+   }
+ 
++  public void setCustomEmoji (long customEmojiId) {
++    int oldWidth = emojiStatusHelper.getWidth();
++    emojiStatusHelper.updateCustomEmoji(customEmojiId, TextColorSets.Regular.NORMAL);
++    if (emojiStatusHelper.getWidth() != oldWidth && lastMeasuredWidth > 0) {
++      buildLayout();
++      invalidate();
++    }
++  }
++
+   public int getType () {
+     return type;
+   }
+@@ -732,7 +741,7 @@ public class SettingView extends FrameLayoutFix implements FactorAnimator.Target
+     return isEnabled.getFloatValue();
+   }
+ 
+-  private static void drawText (Canvas c, CharSequence text, Layout layout, float x, float y, int textY, Paint paint, boolean rtl, int viewWidth, float textWidth, Text wrap, TextColorSet textColorSet, EmojiStatusHelper emojiStatusHelper) {
++  private static void drawText (Canvas c, CharSequence text, Layout layout, float x, float y, int textY, Paint paint, boolean rtl, int viewWidth, float textWidth, Text wrap, TextColorSet textColorSet, @Nullable EmojiStatusHelper emojiStatusHelper) {
+     if (wrap != null) {
+       wrap.draw(c, (int) x, (int) (viewWidth - x), 0, textY, textColorSet != null ? textColorSet : TextColorSets.Regular.NEGATIVE);
+     } else if (layout != null) {
+@@ -742,7 +751,9 @@ public class SettingView extends FrameLayoutFix implements FactorAnimator.Target
+       c.restore();
+     } else {
+       c.drawText((String) text, rtl ? viewWidth - textWidth - x : x, y, paint);
+-      emojiStatusHelper.draw(c, (int) (x + textWidth + Screen.dp(6)), textY);
++      if (emojiStatusHelper != null) {
++        emojiStatusHelper.draw(c, (int) (rtl ? viewWidth - x - textWidth - Screen.dp(6) - emojiStatusHelper.getWidth() : x + textWidth + Screen.dp(6)), textY);
++      }
+     }
+   }
+ 
+@@ -910,7 +921,7 @@ public class SettingView extends FrameLayoutFix implements FactorAnimator.Target
+         drawText(c, displayItemName, displayItemNameLayout, pLeft, pTop, (int) (pTop - Screen.dp(12f)), Paints.getRegularTextPaint(13f, subtitleColor), rtl, width, displayItemNameWidth, displayItemNameText, subtitleColorSet, emojiStatusHelper);
+       }
+       if (displayItemData != null) {
+-        drawText(c, displayItemData, displayItemDataLayout, pDataLeft, pDataTop,  (int) (pDataTop - Screen.dp(15f)), Paints.getTextPaint16(dataColor), rtl, width, displayItemDataWidth, null, null, emojiStatusHelper);
++        drawText(c, displayItemData, displayItemDataLayout, pDataLeft, pDataTop,  (int) (pDataTop - Screen.dp(15f)), Paints.getTextPaint16(dataColor), rtl, width, displayItemDataWidth, null, null, null);
+       }
+     } else if (type == TYPE_INFO_MULTILINE) {
+       if (displayItemName != null) {
+@@ -930,7 +941,7 @@ public class SettingView extends FrameLayoutFix implements FactorAnimator.Target
+       }
+     } else {
+       if (displayItemData != null) {
+-        drawText(c, displayItemData, displayItemDataLayout, pDataLeft, pDataTop, (int) (pDataTop - Screen.dp(15)), Paints.getTextPaint16(dataColor), rtl, width, displayItemDataWidth, null, null, emojiStatusHelper);
++        drawText(c, displayItemData, displayItemDataLayout, pDataLeft, pDataTop, (int) (pDataTop - Screen.dp(15)), Paints.getTextPaint16(dataColor), rtl, width, displayItemDataWidth, null, null, null);
+       }
+       if (displayItemName != null) {
+         drawText(c, displayItemName, displayItemNameLayout, pLeft, pTop, (int) (pTop - Screen.dp(15f)), Paints.getTextPaint16(dataColor), rtl, width, displayItemNameWidth, displayItemNameText, this, emojiStatusHelper);
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/InputView.java b/app/src/main/java/org/thunderdog/challegram/component/chat/InputView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/InputView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/InputView.java
+@@ -99,6 +99,13 @@ import org.thunderdog.challegram.helper.FoundUrls;
+ import org.thunderdog.challegram.helper.InlineSearchContext;
+ import org.thunderdog.challegram.helper.editable.EditableHelper;
+ import org.thunderdog.challegram.loader.ComplexReceiver;
++import org.thunderdog.challegram.loader.ImageFile;
++import org.thunderdog.challegram.loader.ImageGalleryFile;
++import org.thunderdog.challegram.loader.ImageStrictCache;
++import org.thunderdog.challegram.mediaview.MediaSpoilerSendDelegate;
++import org.thunderdog.challegram.mediaview.MediaViewController;
++import org.thunderdog.challegram.mediaview.data.MediaItem;
++import org.thunderdog.challegram.mediaview.data.MediaStack;
+ import org.thunderdog.challegram.navigation.LocaleChanger;
+ import org.thunderdog.challegram.navigation.NavigationStack;
+ import org.thunderdog.challegram.navigation.RtlCheckListener;
+@@ -1807,24 +1814,62 @@ public class InputView extends NoClipEditText implements InlineSearchContext.Cal
+               path.contains("sticker") || Math.max(imageWidth, imageHeight) <= 512);
+             boolean isTransparentSticker = !isSticker && mediaType != MediaType.JPEG &&
+               isTransparentImage(uri, imageWidth, imageHeight);
+-            TdApi.InputMessageContent sticker = null, photo = null;
+             if (isSticker || isTransparentSticker) {
+-              TdApi.InputFileGenerated generated = PhotoGenerationInfo.newFile(path, 0, timestamp,
+-                true, 512);
+-              sticker = tdlib.filegen().createThumbnail(new TdApi.InputMessageSticker(
+-                new TdApi.InputSticker(generated, null, imageWidth, imageHeight), null
+-              ), isSecretChat);
+-            }
+-            if (!isSticker) {
+-              TdApi.InputFileGenerated generated = PhotoGenerationInfo.newFile(path, 0, timestamp,
+-                false, 0);
+-              photo = tdlib.filegen().createThumbnail(new TdApi.InputMessagePhoto(
+-                new TdApi.InputPhoto(generated, null, null, null, imageWidth, imageHeight), null,
+-                false, null, false
+-              ), isSecretChat);
++              TdApi.InputMessageContent sticker = null, photo = null;
++              if (isSticker || isTransparentSticker) {
++                TdApi.InputFileGenerated generated = PhotoGenerationInfo.newFile(path, 0, timestamp,
++                  true, 512);
++                sticker = tdlib.filegen().createThumbnail(new TdApi.InputMessageSticker(
++                  new TdApi.InputSticker(generated, null, imageWidth, imageHeight), null
++                ), isSecretChat);
++              }
++              if (!isSticker) {
++                TdApi.InputFileGenerated generated = PhotoGenerationInfo.newFile(path, 0, timestamp,
++                  false, 0);
++                photo = tdlib.filegen().createThumbnail(new TdApi.InputMessagePhoto(
++                  new TdApi.InputPhoto(generated, null, null, null, imageWidth, imageHeight), null,
++                  false, null, false
++                ), isSecretChat);
++              }
++              content = sticker != null ? sticker : photo;
++              fallback = isTransparentSticker ? photo : null;
++            } else {
++              File file = U.generateMediaPath(true, mediaType == MediaType.PNG ? "png" : mediaType == MediaType.GIF ? "gif" : "jpg");
++              boolean copied = U.copyFile(UI.getContext(), uri, file);
++              cancelSend.run();
++              if (!copied) {
++                FileUtils.deleteFile(file);
++                return;
++              }
++              U.toGalleryFile(file, false, galleryFile -> {
++                if (galleryFile == null) {
++                  FileUtils.deleteFile(file);
++                  return;
++                }
++                if (!isChatOpen(chatController, chatId, openTopicId) || chatController.showSlowModeRestriction(this, null) || chatController.showRestriction(this, RightId.SEND_PHOTOS)) {
++                  ImageStrictCache.instance().forget(galleryFile);
++                  FileUtils.deleteFile(file);
++                  return;
++                }
++                chatController.hideAllKeyboards();
++                MediaStack stack = new MediaStack(chatController.context(), tdlib);
++                stack.set(new MediaItem(chatController.context(), tdlib, galleryFile));
++                MediaViewController mediaViewController = new MediaViewController(chatController.context(), tdlib);
++                mediaViewController.setArguments(
++                  MediaViewController.Args.fromGallery(chatController, null, null,
++                    new MediaSpoilerSendDelegate() {
++                      @Override
++                      public boolean sendSelectedItems (View view, ArrayList<ImageFile> images, TdApi.MessageSendOptions options, boolean disableMarkdown, boolean asFiles, boolean showCaptionAboveMedia, boolean hasSpoiler) {
++                        return chatController.sendPhotosAndVideosCompressed(new ImageGalleryFile[] {galleryFile}, false, options, disableMarkdown, asFiles, showCaptionAboveMedia, hasSpoiler);
++                      }
++                    },
++                    stack, chatController.areScheduledOnly()
++                  ).setReceiverChatId(chatId)
++                   .setFlag(MediaViewController.Args.FLAG_DELETE_FILE_ON_EXIT));
++                mediaViewController.open();
++              });
++              return;
+             }
+-            content = sticker != null ? sticker : photo;
+-            fallback = isTransparentSticker ? photo : null;
+           }
+ 
+           UI.post(() -> afterNavigation(chatController, () -> {
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MediaPreview.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MediaPreview.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MediaPreview.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MediaPreview.java
+@@ -45,15 +45,23 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+   }*/
+ 
+   public static MediaPreview valueOf (Tdlib tdlib, TdApi.Video video, int size, int cornerRadius, boolean hasSpoiler) {
+-    if (video.thumbnail != null || video.minithumbnail != null) {
+-      return new MediaPreviewSimple(tdlib, size, cornerRadius, video.thumbnail, video.minithumbnail, hasSpoiler);
++    return newThumbnailPreview(tdlib, video.thumbnail, video.minithumbnail, size, cornerRadius, hasSpoiler, false);
++  }
++
++  public static MediaPreview valueOf (Tdlib tdlib, TdApi.Animation animation, int size, int cornerRadius, boolean hasSpoiler) {
++    return newThumbnailPreview(tdlib, animation.thumbnail, animation.minithumbnail, size, cornerRadius, hasSpoiler, false);
++  }
++
++  private static MediaPreview newThumbnailPreview (Tdlib tdlib, TdApi.Thumbnail thumbnail, TdApi.Minithumbnail minithumbnail, int size, int cornerRadius, boolean hasSpoiler, boolean thumbnailOnly) {
++    if (thumbnail != null || minithumbnail != null) {
++      return new MediaPreviewSimple(tdlib, size, cornerRadius, thumbnail, minithumbnail, hasSpoiler ? MediaPreviewSimple.IconType.FIRE : MediaPreviewSimple.IconType.NONE, thumbnailOnly);
+     }
+     return null;
+   }
+ 
+-  public static MediaPreview valueOf (Tdlib tdlib, TdApi.Animation animation, int size, int cornerRadius, boolean hasSpoiler) {
+-    if (animation.thumbnail != null || animation.minithumbnail != null) {
+-      return new MediaPreviewSimple(tdlib, size, cornerRadius, animation.thumbnail, animation.minithumbnail, hasSpoiler);
++  private static MediaPreview newStickerPreview (Tdlib tdlib, @Nullable TdApi.Sticker sticker, int size, int cornerRadius, boolean thumbnailOnly) {
++    if (sticker != null && (!thumbnailOnly || sticker.thumbnail != null)) {
++      return new MediaPreviewSimple(tdlib, size, cornerRadius, sticker, thumbnailOnly);
+     }
+     return null;
+   }
+@@ -74,12 +82,15 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+   }
+ 
+   public static MediaPreview valueOf (Tdlib tdlib, TdApi.Game game, int size, int cornerRadius) {
+-    if (game.animation != null) {
++    return newGamePreview(tdlib, game, size, cornerRadius, false);
++  }
++
++  private static MediaPreview newGamePreview (Tdlib tdlib, TdApi.Game game, int size, int cornerRadius, boolean thumbnailOnly) {
++    if (game.animation != null && (game.animation.minithumbnail != null || game.animation.thumbnail != null)) {
+       // animation preview
+-      if (game.animation.minithumbnail != null || game.animation.thumbnail != null) {
+-        return new MediaPreviewSimple(tdlib, size, cornerRadius, game.animation.thumbnail, game.animation.minithumbnail);
+-      }
+-    } else if (game.photo != null) {
++      return newThumbnailPreview(tdlib, game.animation.thumbnail, game.animation.minithumbnail, size, cornerRadius, false, thumbnailOnly);
++    }
++    if (game.photo != null) {
+       TdApi.PhotoSize thumbnail = Td.findSmallest(game.photo);
+       if (thumbnail != null || game.photo.minithumbnail != null) {
+         return new MediaPreviewSimple(tdlib, size, cornerRadius, TD.toThumbnail(thumbnail), game.photo.minithumbnail);
+@@ -239,12 +250,16 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+   }
+ 
+   public static MediaPreview valueOf (Tdlib tdlib, TdApi.Message message, @Nullable ContentPreview preview, int size, int cornerRadius) {
++    return valueOf(tdlib, message, preview, size, cornerRadius, false);
++  }
++
++  public static MediaPreview valueOf (Tdlib tdlib, TdApi.Message message, @Nullable ContentPreview preview, int size, int cornerRadius, boolean thumbnailOnly) {
+     Tdlib.Album album = preview != null ? preview.getAlbum() : null;
+     if (album != null) {
+       // TODO album preview?
+       TdApi.Message firstMessage = album.messages.get(album.messages.size() - 1);
+       if (firstMessage != message) {
+-        return valueOf(tdlib, firstMessage, null, size, cornerRadius);
++        return valueOf(tdlib, firstMessage, null, size, cornerRadius, thumbnailOnly);
+       }
+     }
+ 
+@@ -257,20 +272,17 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+             case TdApi.LinkPreviewTypeVideo.CONSTRUCTOR: {
+               TdApi.LinkPreviewTypeVideo video = (TdApi.LinkPreviewTypeVideo) linkPreview.type;
+               if (video.video != null) {
+-                return valueOf(tdlib, video.video, size, cornerRadius, false);
++                return newThumbnailPreview(tdlib, video.video.thumbnail, video.video.minithumbnail, size, cornerRadius, false, thumbnailOnly);
+               }
+               break;
+             }
+             case TdApi.LinkPreviewTypeSticker.CONSTRUCTOR: {
+               TdApi.LinkPreviewTypeSticker sticker = (TdApi.LinkPreviewTypeSticker) linkPreview.type;
+-              return new MediaPreviewSimple(tdlib, cornerRadius, size, sticker.sticker);
++              return newStickerPreview(tdlib, sticker.sticker, size, cornerRadius, thumbnailOnly);
+             }
+             case TdApi.LinkPreviewTypeAnimation.CONSTRUCTOR: {
+               TdApi.LinkPreviewTypeAnimation animation = (TdApi.LinkPreviewTypeAnimation) linkPreview.type;
+-              if (animation.animation.thumbnail != null || animation.animation.minithumbnail != null) {
+-                return new MediaPreviewSimple(tdlib, size, cornerRadius, animation.animation.thumbnail, animation.animation.minithumbnail);
+-              }
+-              break;
++              return newThumbnailPreview(tdlib, animation.animation.thumbnail, animation.animation.minithumbnail, size, cornerRadius, false, thumbnailOnly);
+             }
+             case TdApi.LinkPreviewTypeVideoNote.CONSTRUCTOR: {
+               TdApi.LinkPreviewTypeVideoNote videoNote = (TdApi.LinkPreviewTypeVideoNote) linkPreview.type;
+@@ -355,10 +367,7 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+             }
+             case TdApi.PaidMediaVideo.CONSTRUCTOR: {
+               TdApi.PaidMediaVideo paidVideo = (TdApi.PaidMediaVideo) media;
+-              if (paidVideo.video.thumbnail != null || paidVideo.video.minithumbnail != null) {
+-                return valueOf(tdlib, paidVideo.video, size, cornerRadius, false);
+-              }
+-              break;
++              return newThumbnailPreview(tdlib, paidVideo.video.thumbnail, paidVideo.video.minithumbnail, size, cornerRadius, false, thumbnailOnly);
+             }
+             case TdApi.PaidMediaUnsupported.CONSTRUCTOR: {
+               // TODO(server): preview fallback?
+@@ -373,19 +382,25 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+       }
+       case TdApi.MessageLocation.CONSTRUCTOR: {
+         // map preview
+-        return valueOf(tdlib, message.chatId,
+-          ((TdApi.MessageLocation) message.content).location, null, size, cornerRadius);
++        if (!thumbnailOnly) {
++          return valueOf(tdlib, message.chatId, ((TdApi.MessageLocation) message.content).location, null, size, cornerRadius);
++        }
++        break;
+       }
+       case TdApi.MessageLiveLocation.CONSTRUCTOR: {
+         // map preview
+-        return valueOf(tdlib, message.chatId,
+-          ((TdApi.MessageLiveLocation) message.content).location.location,
+-          null, size, cornerRadius);
++        if (!thumbnailOnly) {
++          return valueOf(tdlib, message.chatId, ((TdApi.MessageLiveLocation) message.content).location.location, null, size, cornerRadius);
++        }
++        break;
+       }
+       case TdApi.MessageVenue.CONSTRUCTOR: {
+         // map preview
+-        TdApi.Venue venue = ((TdApi.MessageVenue) message.content).venue;
+-        return valueOf(tdlib, message.chatId, venue, null, size, cornerRadius);
++        if (!thumbnailOnly) {
++          TdApi.Venue venue = ((TdApi.MessageVenue) message.content).venue;
++          return valueOf(tdlib, message.chatId, venue, null, size, cornerRadius);
++        }
++        break;
+       }
+       case TdApi.MessageChatChangePhoto.CONSTRUCTOR: {
+         TdApi.ChatPhoto photo = ((TdApi.MessageChatChangePhoto) message.content).photo;
+@@ -397,15 +412,15 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+       }
+       case TdApi.MessageVideo.CONSTRUCTOR: {
+         TdApi.MessageVideo messageVideo = (TdApi.MessageVideo) message.content;
+-        return valueOf(tdlib, messageVideo.video, size, cornerRadius, messageVideo.isSecret || messageVideo.hasSpoiler);
++        return newThumbnailPreview(tdlib, messageVideo.video.thumbnail, messageVideo.video.minithumbnail, size, cornerRadius, messageVideo.isSecret || messageVideo.hasSpoiler, thumbnailOnly);
+       }
+       case TdApi.MessageAnimation.CONSTRUCTOR: {
+         TdApi.MessageAnimation messageAnimation = (TdApi.MessageAnimation) message.content;
+-        return valueOf(tdlib, messageAnimation.animation, size, cornerRadius, messageAnimation.isSecret || messageAnimation.hasSpoiler);
++        return newThumbnailPreview(tdlib, messageAnimation.animation.thumbnail, messageAnimation.animation.minithumbnail, size, cornerRadius, messageAnimation.isSecret || messageAnimation.hasSpoiler, thumbnailOnly);
+       }
+       case TdApi.MessageGame.CONSTRUCTOR: {
+         TdApi.Game game = ((TdApi.MessageGame) message.content).game;
+-        return valueOf(tdlib, game, size, cornerRadius);
++        return newGamePreview(tdlib, game, size, cornerRadius, thumbnailOnly);
+       }
+       case TdApi.MessageDocument.CONSTRUCTOR: {
+         // doc preview
+@@ -422,7 +437,7 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+       }
+       case TdApi.MessageSticker.CONSTRUCTOR: {
+         TdApi.Sticker sticker = ((TdApi.MessageSticker) message.content).sticker;
+-        return new MediaPreviewSimple(tdlib, size, cornerRadius, sticker);
++        return newStickerPreview(tdlib, sticker, size, cornerRadius, thumbnailOnly);
+       }
+       case TdApi.MessageVideoNote.CONSTRUCTOR: {
+         TdApi.MessageVideoNote messageVideoNote = (TdApi.MessageVideoNote) message.content;
+@@ -436,33 +451,23 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+       }
+       case TdApi.MessageGiftedPremium.CONSTRUCTOR: {
+         TdApi.MessageGiftedPremium giftedPremium = (TdApi.MessageGiftedPremium) message.content;
+-        if (giftedPremium.sticker != null)
+-          return new MediaPreviewSimple(tdlib, size, cornerRadius, giftedPremium.sticker);
+-        break;
++        return newStickerPreview(tdlib, giftedPremium.sticker, size, cornerRadius, thumbnailOnly);
+       }
+       case TdApi.MessageGiftedStars.CONSTRUCTOR: {
+         TdApi.MessageGiftedStars giftedStars = (TdApi.MessageGiftedStars) message.content;
+-        if (giftedStars.sticker != null)
+-          return new MediaPreviewSimple(tdlib, size, cornerRadius, giftedStars.sticker);
+-        break;
++        return newStickerPreview(tdlib, giftedStars.sticker, size, cornerRadius, thumbnailOnly);
+       }
+       case TdApi.MessageGiftedGrams.CONSTRUCTOR: {
+         TdApi.MessageGiftedGrams giftedGram = (TdApi.MessageGiftedGrams) message.content;
+-        if (giftedGram.sticker != null)
+-          return new MediaPreviewSimple(tdlib, size, cornerRadius, giftedGram.sticker);
+-        break;
++        return newStickerPreview(tdlib, giftedGram.sticker, size, cornerRadius, thumbnailOnly);
+       }
+       case TdApi.MessagePremiumGiftCode.CONSTRUCTOR: {
+         TdApi.Sticker sticker = ((TdApi.MessagePremiumGiftCode) message.content).sticker;
+-        if (sticker != null)
+-          return new MediaPreviewSimple(tdlib, size, cornerRadius, sticker);
+-        break;
++        return newStickerPreview(tdlib, sticker, size, cornerRadius, thumbnailOnly);
+       }
+       case TdApi.MessageGiveaway.CONSTRUCTOR: {
+         TdApi.Sticker sticker = ((TdApi.MessageGiveaway) message.content).sticker;
+-        if (sticker != null)
+-          return new MediaPreviewSimple(tdlib, size, cornerRadius, sticker);
+-        break;
++        return newStickerPreview(tdlib, sticker, size, cornerRadius, thumbnailOnly);
+       }
+       case TdApi.MessageExpiredPhoto.CONSTRUCTOR:
+       case TdApi.MessageExpiredVideo.CONSTRUCTOR:
+@@ -582,6 +587,10 @@ public abstract class MediaPreview implements ListAnimator.Measurable {
+     return cornerRadius;
+   }
+ 
++  public boolean isContentBlurred () {
++    return false;
++  }
++
+   @Override
+   public int getWidth () {
+     return size;
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MediaPreviewSimple.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MediaPreviewSimple.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MediaPreviewSimple.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MediaPreviewSimple.java
+@@ -165,6 +165,10 @@ public class MediaPreviewSimple extends MediaPreview {
+   }
+ 
+   protected MediaPreviewSimple (Tdlib tdlib, int size, int cornerRadius, TdApi.Thumbnail thumbnail, TdApi.Minithumbnail minithumbnail, IconType iconType) {
++    this(tdlib, size, cornerRadius, thumbnail, minithumbnail, iconType, false);
++  }
++
++  protected MediaPreviewSimple (Tdlib tdlib, int size, int cornerRadius, TdApi.Thumbnail thumbnail, TdApi.Minithumbnail minithumbnail, IconType iconType, boolean thumbnailOnly) {
+     super(size, cornerRadius);
+     this.tdlib = tdlib;
+     this.iconType = iconType;
+@@ -195,7 +199,11 @@ public class MediaPreviewSimple extends MediaPreview {
+           this.targetGif.setOptimizationMode(GifFile.OptimizationMode.STICKER_PREVIEW);
+           this.targetGif.setRequestedSize(size);
+           this.targetGif.setScaleType(GifFile.CENTER_CROP);
+-          this.targetGif.setPlayOnce();
++          if (thumbnailOnly) {
++            this.targetGif.setIsStill(true);
++          } else {
++            this.targetGif.setPlayOnce();
++          }
+         }
+       }
+     }
+@@ -218,6 +226,10 @@ public class MediaPreviewSimple extends MediaPreview {
+   }
+ 
+   public MediaPreviewSimple (Tdlib tdlib, int size, int cornerRadius, TdApi.Sticker sticker) {
++    this(tdlib, size, cornerRadius, sticker, false);
++  }
++
++  public MediaPreviewSimple (Tdlib tdlib, int size, int cornerRadius, TdApi.Sticker sticker, boolean thumbnailOnly) {
+     super(size, cornerRadius);
+     this.tdlib = tdlib;
+     this.iconType = IconType.NONE;
+@@ -228,13 +240,20 @@ public class MediaPreviewSimple extends MediaPreview {
+       if (this.previewImage != null) {
+         this.previewImage.setSize(size);
+         this.previewImage.setScaleType(ImageFile.FIT_CENTER);
++        if (thumbnailOnly) {
++          this.previewImage.setNoBlur();
++        }
+       }
+       this.previewGif = TD.toGifFile(tdlib, sticker.thumbnail);
+       if (this.previewGif != null) {
+         this.previewGif.setRequestedSize(size);
+         this.previewGif.setScaleType(GifFile.FIT_CENTER);
++        this.previewGif.setIsStill(thumbnailOnly);
+       }
+     }
++    if (thumbnailOnly) {
++      return;
++    }
+     if (Td.isAnimated(sticker.format)) {
+       this.targetGif = new GifFile(tdlib, sticker);
+       this.targetGif.setOptimizationMode(GifFile.OptimizationMode.STICKER_PREVIEW);
+@@ -289,6 +308,11 @@ public class MediaPreviewSimple extends MediaPreview {
+     return previewGif != null ? receiver.getGifReceiver(0) : receiver.getPreviewReceiver(0).getPreview();
+   }
+ 
++  @Override
++  public boolean isContentBlurred () {
++    return iconType != IconType.NONE;
++  }
++
+   @Override
+   public boolean needPlaceholder (ComplexReceiver receiver) {
+     Receiver target = getTargetReceiver(receiver);
+@@ -322,6 +346,8 @@ public class MediaPreviewSimple extends MediaPreview {
+         }
+         if (outline != null && outline.hasPath()) {
+           preview.drawPlaceholderContour(c, outline.getPath(), alpha);
++        } else if (alpha != 1f) {
++          preview.drawPlaceholderRounded(c, cornerRadius, ColorUtils.alphaColor(alpha, Theme.placeholderColor()));
+         } else {
+           preview.drawPlaceholder(c);
+         }
+@@ -344,8 +370,8 @@ public class MediaPreviewSimple extends MediaPreview {
+     }
+ 
+     if (iconType != IconType.NONE) {
+-      DrawAlgorithms.drawRoundRect(c, cornerRadius, target.getLeft(), target.getTop(), target.getRight(), target.getBottom(), Paints.fillingPaint(Theme.getColor(ColorId.spoilerMediaOverlay)));
+-      DrawAlgorithms.drawParticles(c, cornerRadius, target.getLeft(), target.getTop(), target.getRight(), target.getBottom(), 1f);
++      DrawAlgorithms.drawRoundRect(c, cornerRadius, target.getLeft(), target.getTop(), target.getRight(), target.getBottom(), Paints.fillingPaint(ColorUtils.alphaColor(alpha, Theme.getColor(ColorId.spoilerMediaOverlay))));
++      DrawAlgorithms.drawParticles(c, cornerRadius, target.getLeft(), target.getTop(), target.getRight(), target.getBottom(), alpha);
+     }
+ 
+     if (alpha != 1f) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MessageSenderButton.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MessageSenderButton.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MessageSenderButton.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MessageSenderButton.java
+@@ -95,7 +95,7 @@ public class MessageSenderButton extends FrameLayout implements ReplaceAnimator.
+     float cx = getButtonCenterX();
+     float cy = getButtonCenterY();
+     float alpha = Math.min((1f - sendFactor), quickSelected.getFloatValue());
+-    float r = (int) (Screen.dp(33) * alpha);
++    float r = (int) (Screen.dp(22.5f) * alpha); // 33f
+ 
+     c.drawCircle(cx, cy, r, Paints.fillingPaint(ColorUtils.alphaColor(0.05f * alpha, Theme.getColor(ColorId.text))));
+     super.onDraw(c);
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MessageView.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MessageView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MessageView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MessageView.java
+@@ -658,7 +658,7 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
+         strings.append(R.string.Translate);
+         icons.append(R.drawable.baseline_translate_24);
+       }
+-      
++
+       ids.append(R.id.btn_messageSponsorInfo);
+       strings.append(R.string.SponsoredInfoMenu);
+       icons.append(R.drawable.baseline_info_24);
+@@ -967,10 +967,6 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
+           icons.append(R.drawable.deproko_baseline_gif_24);
+         }
+         switch (baseDownloadedFile.getFileType().getConstructor()) {
+-          case TdApi.FileTypeVoiceNote.CONSTRUCTOR:
+-          case TdApi.FileTypeVideoNote.CONSTRUCTOR: {
+-            break;
+-          }
+           case TdApi.FileTypeAnimation.CONSTRUCTOR:
+           case TdApi.FileTypeVideo.CONSTRUCTOR:
+           case TdApi.FileTypePhoto.CONSTRUCTOR: {
+@@ -1013,6 +1009,18 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
+             }
+ 
+             if (msg.canBeSaved()) {
++              String mime = baseDownloadedFile.getMimeType();
++              if (!StringUtils.isEmpty(mime) && (mime.startsWith("image/") || mime.startsWith("video/"))) {
++                ids.append(R.id.btn_saveDocument);
++                if (allMessages.length == 1) {
++                  strings.append(R.string.SaveToGallery);
++                } else {
++                  strings.append(Lang.plural(R.string.SaveXToGallery, downloadedFiles.size()));
++                }
++                icons.append(R.drawable.baseline_image_24);
++              }
++              if (baseDownloadedFile.getFileType() instanceof TdApi.FileTypeSticker
++                && !mime.equals("application/x-tgsticker")) break;
+               ids.append(R.id.btn_saveFile);
+               if (allMessages.length == 1) {
+                 strings.append(R.string.SaveToDownloads);
+@@ -1025,6 +1033,11 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
+           }
+         }
+       }
++      if (allMessages.length == 1 && Td.isAudio(singleMessage.content)) {
++        ids.append(R.id.btn_pinAudioProfile);
++        strings.append(R.string.AddToProfile);
++        icons.append(R.drawable.baseline_queue_music_24);
++      }
+       if (allMessages.length == 1 && playListAddMode != TGPlayerController.ADD_MODE_NONE) {
+         ids.append(R.id.btn_addToPlaylist);
+         if (playListAddMode == TGPlayerController.ADD_MODE_MOVE) {
+@@ -1083,6 +1096,29 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
+       }
+     }
+ 
++    int constructor = msg.getMessage().content.getConstructor();
++    boolean isPhoto = constructor == TdApi.MessagePhoto.CONSTRUCTOR;
++    if (msg.canBeSaved() && (isPhoto || constructor == TdApi.MessageDocument.CONSTRUCTOR) && TD.isFileLoaded(msg.getMessage())) {
++      TD.DownloadedFile downloadedFile = TD.getDownloadedFile(msg.tdlib(), msg.getMessage());
++      if (isPhoto || (downloadedFile != null && downloadedFile.getMimeType().startsWith("image/"))) {
++        if (isMore) {
++          ids.append(R.id.btn_copyPhoto);
++          strings.append(R.string.CopyPhoto);
++          icons.append(R.drawable.baseline_content_copy_24);
++        } else {
++          moreOptions++;
++        }
++      }
++    }
++
++    if (isMore) {
++      ids.append(R.id.btn_msgDetails);
++      strings.append(R.string.MsgDetails);
++      icons.append(R.drawable.baseline_info_24);
++    } else {
++      moreOptions++;
++    }
++
+     if (msg.canBeReported() && !msg.isFakeMessage() && !msg.isSponsoredMessage()) {
+       if (isMore) {
+         ids.append(R.id.btn_messageReport);
+@@ -1187,6 +1223,16 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
+       }
+     }
+ 
++    if (m.canWriteMessages() && !m.shouldDisallowScreenshots()) {
++      if (isMore) {
++        ids.append(R.id.btn_msgRepeat);
++        strings.append(R.string.Repeat);
++        icons.append(R.drawable.baseline_repeat_24);
++      } else {
++        moreOptions++;
++      }
++    }
++
+     if (!isMore && content.getConstructor() == TdApi.MessageCall.CONSTRUCTOR) {
+       VoIPLogs.Pair callLogs = msg.tdlib().findCallLogInformation(msg.getChatId(), msg.getId());
+       if (callLogs != null && callLogs.exists()) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesLoader.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesLoader.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesLoader.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesLoader.java
+@@ -641,7 +641,9 @@ public class MessagesLoader implements Client.ResultHandler {
+     Background.instance().post(() -> {
+       List<TdApi.Message> messages = new ArrayList<>();
+       LongSparseArray<TdApi.User> participants = new LongSparseArray<>();
+-      boolean isGroupChat = fillPreviewMessages(manager.controller(), messages, participants);
++      boolean isGroupChat = manager.controller().inStickerAppearanceMode() ?
++        fillStickerAppearancePreview(manager.controller(), messages, participants) :
++        fillPreviewMessages(manager.controller(), messages, participants);
+ 
+       manager.setDemoParticipants(participants, isGroupChat);
+ 
+@@ -1090,6 +1092,27 @@ public class MessagesLoader implements Client.ResultHandler {
+     return false;
+   }
+ 
++  private static boolean fillStickerAppearancePreview (TdlibDelegate context, List<TdApi.Message> out, LongSparseArray<TdApi.User> participants) {
++    String json = "{\"member\":" + JSONObject.quote(Lang.getString(R.string.json_1_name)) + ",\"_\":[{\"text\":" + JSONObject.quote(Lang.getString(R.string.StickerPreviewMessage)) + "},{\"sticker\":[512,512,\"AAQCABMktIENAAQ7jAMIc7zJ7Xd8AAIC\",\"CAADAgADQQIAAkf7CQw2YkvFWC1DowI\",867500685606780933],\"out\":1}]}";
++    try {
++      parsePreviewMessages(context, out, participants, json);
++    } catch (Throwable t) {
++      Log.e("Cannot build sticker appearance preview", t);
++      out.clear();
++      participants.clear();
++      return false;
++    }
++    TdApi.StickerSet stickerSet = context.tdlib().clientExecuteT(new TdApi.SearchStickerSet("shimejisimulation", false), 3000, false);
++    TdApi.Sticker sticker = stickerSet != null && stickerSet.stickers.length >= 5 ? stickerSet.stickers[stickerSet.stickers.length - 5] : null;
++    for (TdApi.Message message : out) {
++      message.interactionInfo = null;
++      if (sticker != null && message.content.getConstructor() == TdApi.MessageSticker.CONSTRUCTOR) {
++        message.content = new TdApi.MessageSticker(sticker, false);
++      }
++    }
++    return false;
++  }
++
+   private static boolean fillPreviewMessages (TdlibDelegate context, List<TdApi.Message> out, LongSparseArray<TdApi.User> participants) {
+     String json = Lang.getString(R.string.json_ChatDemo);
+     if (!StringUtils.isEmpty(json) && !json.equals("0")) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesManager.java b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesManager.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/MessagesManager.java
+@@ -793,7 +793,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
+       tdlib.openChat(chat.id, context);
+       // readOneShot = true;
+     }
+-    if (chat.id != 0 && messageThread == null && !areScheduled && needPinnedMessages) {
++    if (!tdlib.isBotAccount() && chat.id != 0 && messageThread == null && !areScheduled && needPinnedMessages) {
+       initPinned(chat.id, 10, 50);
+     } else {
+       this.pinnedMessages = null;
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/ReplyComponent.java b/app/src/main/java/org/thunderdog/challegram/component/chat/ReplyComponent.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/ReplyComponent.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/ReplyComponent.java
+@@ -424,9 +424,9 @@ public class ReplyComponent implements Client.ResultHandler, Destroyable {
+       int paddingHorizontal = Screen.dp(12f);
+       rectF.top = startY - padding;
+       rectF.bottom = startY + mHeight + padding;
+-      rectF.left = startX - paddingHorizontal;
++      rectF.left = startX - paddingHorizontal + Screen.dp(2);
+       rectF.right = startX + width;
+-      float mergeRadius = Theme.getBubbleMergeRadius();
++      float mergeRadius = Screen.dp(Theme.getBubbleMergeRadius());
+       c.drawRoundRect(rectF, mergeRadius, mergeRadius, Paints.fillingPaint(parent.getBubbleMediaReplyBackgroundColor()));
+     }
+ 
+@@ -463,7 +463,7 @@ public class ReplyComponent implements Client.ResultHandler, Destroyable {
+         receiver.drawPlaceholderContour(c, mediaPreview.contour);
+       }
+       if (mediaPreview != null && mediaPreview.needFireIcon) {
+-        float radius = Theme.getBubbleMergeRadius();
++        float radius = Screen.dp(Theme.getBubbleMergeRadius());
+         DrawAlgorithms.drawRoundRect(c, radius, receiver.getLeft(), receiver.getTop(), receiver.getRight(), receiver.getBottom(), Paints.fillingPaint(Theme.getColor(ColorId.spoilerMediaOverlay)));
+         DrawAlgorithms.drawParticles(c, radius, receiver.getLeft(), receiver.getTop(), receiver.getRight(), receiver.getBottom(), 1f);
+       }
+@@ -481,6 +481,14 @@ public class ReplyComponent implements Client.ResultHandler, Destroyable {
+         trimmedContent.draw(c, startX + textLeft, startX + textLeft + trimmedContent.getWidth(), 0, startY + Screen.dp(22f), null, 1f, textMediaReceiver);
+       }
+ 
++      if (parent.separateReplyFromContent()) {
++        if (rtl){
++          endX -= Screen.dp(2);
++        } else {
++          startX -= Screen.dp(2);
++        }
++      }
++
+       if (rtl) {
+         rectF.set(endX - lineWidth, startY, endX, startY + mHeight);
+       } else {
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/chat/VoiceVideoButtonView.java b/app/src/main/java/org/thunderdog/challegram/component/chat/VoiceVideoButtonView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/chat/VoiceVideoButtonView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/chat/VoiceVideoButtonView.java
+@@ -23,8 +23,11 @@ import android.view.MotionEvent;
+ import android.view.View;
+ 
+ import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.navigation.MenuMoreWrap;
+ import org.thunderdog.challegram.config.Config;
++import org.thunderdog.challegram.core.Lang;
+ import org.thunderdog.challegram.navigation.TooltipOverlayView;
++import org.thunderdog.challegram.player.RecordAudioVideoController;
+ import org.thunderdog.challegram.theme.ColorId;
+ import org.thunderdog.challegram.theme.Theme;
+ import org.thunderdog.challegram.tool.Drawables;
+@@ -32,18 +35,25 @@ import org.thunderdog.challegram.tool.Paints;
+ import org.thunderdog.challegram.tool.Screen;
+ import org.thunderdog.challegram.tool.UI;
+ import org.thunderdog.challegram.unsorted.Settings;
++import org.thunderdog.challegram.util.HapticMenuHelper;
++
++import java.util.List;
+ 
+ import me.vkryl.android.AnimatorUtils;
+ import me.vkryl.android.ViewUtils;
+ import me.vkryl.android.animator.BoolAnimator;
+ import me.vkryl.android.animator.FactorAnimator;
++import me.vkryl.core.ColorUtils;
+ import me.vkryl.core.lambda.CancellableRunnable;
+ import me.vkryl.core.lambda.Destroyable;
++import moe.kirao.mgx.MoexConfig;
+ 
+-public class VoiceVideoButtonView extends View implements FactorAnimator.Target, Settings.VideoModePreferenceListener, Destroyable, TooltipOverlayView.LocationProvider {
++public class VoiceVideoButtonView extends View implements FactorAnimator.Target, Settings.VideoModePreferenceListener, Destroyable, TooltipOverlayView.LocationProvider, HapticMenuHelper.Provider, HapticMenuHelper.OnItemClickListener, HapticMenuHelper.OnItemMenuListener {
+   private boolean hasTouchControls;
+ 
+   private final Drawable sendIcon, micIcon, videoIcon, searchIcon;
++  private final HapticMenuHelper hapticMenuHelper;
++  private boolean hapticMenuHandled;
+ 
+   public VoiceVideoButtonView (Context context) {
+     super(context);
+@@ -52,6 +62,9 @@ public class VoiceVideoButtonView extends View implements FactorAnimator.Target,
+     videoIcon = Drawables.get(getResources(), R.drawable.deproko_baseline_msg_video_24);
+     searchIcon = Drawables.get(getResources(), R.drawable.baseline_search_24);
+     setInVideoMode(Settings.instance().preferVideoMode(), false);
++    hapticMenuHelper = new HapticMenuHelper(this, this, null, null)
++      .selectableMode(this)
++      .hapticListener(this);
+   }
+ 
+   @Override
+@@ -72,9 +85,65 @@ public class VoiceVideoButtonView extends View implements FactorAnimator.Target,
+     }
+   }
+ 
+-  private static final int ANIMATOR_VIDEO_MODE = 0, ANIMATOR_SEARCH_MODE = 1;
++  private void startAndLockRecording (boolean selected) {
++    RecordAudioVideoController controller = UI.getContext(getContext()).getRecordAudioVideoController();
++    if (controller.startRecording(this, false, selected)) {
++      this.draggingUp = true;
++      this.draggingLeft = false;
++      checkDraggingCircle();
++      controller.setReleased(true, false);
++      this.inLongTap = true;
++      this.draggingUp = false;
++      this.draggingLeft = false;
++      checkDraggingCircle();
++      controller.setTranslations(0, 0);
++    } else {
++      cancelLongTap = true;
++    }
++  }
++
++  @Override
++  public boolean onHapticMenuItemClick (View view, View parentView, HapticMenuHelper.MenuItem item) {
++    hapticMenuHandled = true;
++    startAndLockRecording(item.id == 0);
++    return true;
++  }
++
++  @Override
++  public int getAnchorMode (View view) {
++    return MenuMoreWrap.ANCHOR_MODE_CENTER;
++  }
++
++  @Override
++  public int getAnchorOffsetY (View view) {
++    return Screen.dp(6f); // Ни разу не костыль
++  }
++
++  @Override
++  public List<HapticMenuHelper.MenuItem> onCreateHapticMenu (View view) {
++    if (!inVideoMode.getValue() || MoexConfig.instance().getRoundVideos() != MoexConfig.START_WITH_ASK) {
++      return null;
++    }
++    return List.of(
++      new HapticMenuHelper.MenuItem(0, Lang.getString(R.string.frontCamera), R.drawable.baseline_camera_front_24),
++      new HapticMenuHelper.MenuItem(1, Lang.getString(R.string.RearCamera), R.drawable.baseline_camera_rear_24)
++    );
++  }
++
++  private static final int ANIMATOR_VIDEO_MODE = 0, ANIMATOR_SEARCH_MODE = 1, ANIMATOR_HAPTIC_MENU = 2;
+   private final BoolAnimator inVideoMode = new BoolAnimator(ANIMATOR_VIDEO_MODE, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 120l);
+   private final BoolAnimator inSearchMode = new BoolAnimator(ANIMATOR_SEARCH_MODE, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180l);
++  private final BoolAnimator hapticMenuOpen = new BoolAnimator(ANIMATOR_HAPTIC_MENU, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180l);
++
++  @Override
++  public void onHapticMenuOpen () {
++    hapticMenuOpen.setValue(true, true);
++  }
++
++  @Override
++  public void onHapticMenuClose () {
++    hapticMenuOpen.setValue(false, true);
++  }
+ 
+   @Override
+   public void onPreferVideoModeChanged (boolean preferVideoMode) {
+@@ -128,7 +197,12 @@ public class VoiceVideoButtonView extends View implements FactorAnimator.Target,
+     final int cy = viewHeight / 2;
+     final float videoFactor = inVideoMode.getFloatValue();
+     final float searchFactor = inSearchMode.getFloatValue();
++    final float hapticFactor = hapticMenuOpen.getFloatValue();
+ 
++    if (hapticFactor > 0f) {
++      float rad = Screen.dp(22.5f) * hapticFactor;
++      c.drawCircle(cx, cy, rad, Paints.fillingPaint(ColorUtils.alphaColor(0.05f * hapticFactor, Theme.getColor(ColorId.text))));
++    }
+     final Paint paint = hasTouchControls ? Paints.getIconGrayPorterDuffPaint() : getIconPaint();
+     final int savedAlpha = paint.getAlpha();
+     final float generalFactor = (1f - sendFactor);
+@@ -224,7 +298,12 @@ public class VoiceVideoButtonView extends View implements FactorAnimator.Target,
+     if (this.inLongTap != inLongTap) {
+       boolean success;
+       if (inLongTap) {
+-        success = UI.getContext(getContext()).getRecordAudioVideoController().startRecording(this, false);
++        if (inVideoMode.getValue() && MoexConfig.instance().getRoundVideos() == MoexConfig.START_WITH_ASK) {
++          hapticMenuHelper.openMenu(this);
++          success = true;
++        } else {
++          success = UI.getContext(getContext()).getRecordAudioVideoController().startRecording(this, false, MoexConfig.instance().getRoundVideos() == MoexConfig.START_WITH_FRONT);
++        }
+       } else {
+         if (!cancelLongTap) {
+           UI.getContext(getContext()).getRecordAudioVideoController().finishRecording(byCancel);
+@@ -233,7 +312,7 @@ public class VoiceVideoButtonView extends View implements FactorAnimator.Target,
+       }
+       if (success) {
+         this.inLongTap = inLongTap;
+-      } else if (inLongTap) {
++      } else {
+         setIsDown(false);
+       }
+     }
+@@ -263,12 +342,13 @@ public class VoiceVideoButtonView extends View implements FactorAnimator.Target,
+         trackDownY = e.getY();
+         draggingLeft = draggingUp = false;
+         cancelLongTap = false;
++        hapticMenuHandled = false;
+ 
+         setIsDown(true);
+         break;
+       }
+       case MotionEvent.ACTION_MOVE: {
+-        if (isDown) {
++        if (isDown && !hapticMenuHandled) {
+           float x = e.getX();
+           float y = e.getY();
+           if (inLongTap && !(cancelLongTap || (cancelLongTap = !UI.getContext(getContext()).getRecordAudioVideoController().isOpen()))) {
+@@ -302,7 +382,9 @@ public class VoiceVideoButtonView extends View implements FactorAnimator.Target,
+       }
+       case MotionEvent.ACTION_UP: {
+         if (isDown) {
+-          if (inLongTap) {
++          if (hapticMenuHandled) {
++            hapticMenuHandled = false;
++          } else if (inLongTap) {
+             setInLongTap(false, false);
+           } else {
+             performTap();
+@@ -313,7 +395,10 @@ public class VoiceVideoButtonView extends View implements FactorAnimator.Target,
+       }
+       case MotionEvent.ACTION_CANCEL: {
+         if (isDown) {
+-          setInLongTap(false, true);
++          if (!hapticMenuHandled) {
++            setInLongTap(false, true);
++          }
++          hapticMenuHandled = false;
+           setIsDown(false);
+         }
+         break;
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/dialogs/ChatView.java b/app/src/main/java/org/thunderdog/challegram/component/dialogs/ChatView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/dialogs/ChatView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/dialogs/ChatView.java
+@@ -28,6 +28,7 @@ import androidx.recyclerview.widget.RecyclerView;
+ 
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.component.chat.MediaPreview;
+ import org.thunderdog.challegram.config.Config;
+ import org.thunderdog.challegram.core.Lang;
+ import org.thunderdog.challegram.data.AvatarPlaceholder;
+@@ -48,6 +49,7 @@ import org.thunderdog.challegram.theme.PropertyId;
+ import org.thunderdog.challegram.theme.Theme;
+ import org.thunderdog.challegram.theme.ThemeManager;
+ import org.thunderdog.challegram.tool.DrawAlgorithms;
++import org.thunderdog.challegram.tool.Drawables;
+ import org.thunderdog.challegram.tool.Fonts;
+ import org.thunderdog.challegram.tool.Icons;
+ import org.thunderdog.challegram.tool.Paints;
+@@ -179,6 +181,7 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+   private final AvatarReceiver avatarReceiver;
+   private final ComplexReceiver emojiStatusReceiver;
+   private final ComplexReceiver textMediaReceiver;
++  private final ComplexReceiver mediaPreviewReceiver;
+   private final ComplexReceiver reactionsReceiver;
+ 
+   private final BoolAnimator isSelected = new BoolAnimator(this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180l);
+@@ -203,6 +206,8 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+     avatarReceiver.setBounds(getAvatarLeft(chatListMode), getAvatarTop(chatListMode), getAvatarLeft(chatListMode) + getAvatarSize(chatListMode), getAvatarTop(chatListMode) + getAvatarSize(chatListMode));
+     textMediaReceiver = new ComplexReceiver(this)
+       .setUpdateListener(refreshRateLimiter);
++    mediaPreviewReceiver = new ComplexReceiver(this)
++      .setUpdateListener(refreshRateLimiter);
+     setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+   }
+ 
+@@ -213,6 +218,7 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+   public void setAnimationsDisabled (boolean disabled) {
+     avatarReceiver.setAnimationDisabled(disabled);
+     textMediaReceiver.setAnimationDisabled(disabled);
++    mediaPreviewReceiver.setAnimationDisabled(disabled);
+     emojiStatusReceiver.setAnimationDisabled(disabled);
+     reactionsReceiver.setAnimationDisabled(disabled);
+   }
+@@ -347,6 +353,7 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+   public void attach () {
+     avatarReceiver.attach();
+     textMediaReceiver.attach();
++    mediaPreviewReceiver.attach();
+     emojiStatusReceiver.attach();
+     reactionsReceiver.attach();
+   }
+@@ -354,6 +361,7 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+   public void detach () {
+     avatarReceiver.detach();
+     textMediaReceiver.detach();
++    mediaPreviewReceiver.detach();
+     emojiStatusReceiver.detach();
+     reactionsReceiver.detach();
+   }
+@@ -444,8 +452,18 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+     }
+   }
+ 
++  private void requestMediaPreview () {
++    MediaPreview mediaPreview = chat != null ? chat.getMediaPreview() : null;
++    if (mediaPreview != null) {
++      mediaPreview.requestFiles(mediaPreviewReceiver, false);
++    } else {
++      mediaPreviewReceiver.clear();
++    }
++  }
++
+   private void requestContent () {
+     requestTextContent();
++    requestMediaPreview();
+     requestEmojiStatus();
+     requestReactionFiles();
+     if (chat != null) {
+@@ -566,6 +584,7 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+   public boolean invalidateContent (Object cause) {
+     if (this.chat == cause) {
+       requestTextContent();
++      requestMediaPreview();
+       requestEmojiStatus();
+       requestReactionFiles();
+       return true;
+@@ -743,9 +762,23 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+             textTop += getSingleLineOffset(chatListMode);
+           }
+         }
++        int prefixX = chat.getTextLeft();
++        MediaPreview mediaPreview = chat.getMediaPreview();
++        if (mediaPreview != null) {
++          int size = mediaPreview.getWidth();
++          int previewY = textTop + text.getLineHeight(false) / 2 - size / 2;
++          int previewX = rtl ? viewWidth - prefixX - size : prefixX;
++          mediaPreview.draw(this, c, mediaPreviewReceiver, previewX, previewY, textAlpha);
++          if (chat.needMediaPreviewPlayIcon()) {
++            DrawAlgorithms.drawRoundRect(c, mediaPreview.getCornerRadius(), previewX, previewY, previewX + size, previewY + size, Paints.fillingPaint(ColorUtils.alphaColor(textAlpha, Theme.getColor(ColorId.spoilerMediaOverlay))));
++            Drawable play = getSparseDrawable(R.drawable.baseline_play_arrow_36_white, ColorId.white);
++            Drawables.drawCentered(c, play, previewX + size / 2f, previewY + size / 2f, PorterDuffPaint.get(ColorId.white, textAlpha), (float) Screen.dp(11f) / play.getMinimumWidth());
++          }
++          prefixX += size + Screen.dp(2f);
++        }
+         IntList prefixIcons = chat.getTextIconIds();
+         if (prefixIcons != null) {
+-          int x = chat.getTextLeft();
++          int x = prefixX;
+           for (int i = 0; i < prefixIcons.size(); i++) {
+             Paint paint = PorterDuffPaint.get(chat.getTextIconColorId(), textAlpha);
+             int iconId = prefixIcons.get(i);
+@@ -810,4 +843,4 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
+   public int getVisibleMessageFlags () {
+     return TdlibMessageViewer.Flags.NO_SENSITIVE_SCREENSHOT_NOTIFICATION | (chat != null && chat.needRefreshInteractionInfo() ? TdlibMessageViewer.Flags.REFRESH_INTERACTION_INFO : 0);
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/dialogs/SearchManager.java b/app/src/main/java/org/thunderdog/challegram/component/dialogs/SearchManager.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/dialogs/SearchManager.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/dialogs/SearchManager.java
+@@ -354,6 +354,12 @@ public class SearchManager {
+     if (this.contextId != currentContextId && !isCheck) {
+       return;
+     }
++    if (tdlib.isBotAccount()) {
++      if (!isCheck) {
++        searchGlobalChats(currentContextId, chatList, query);
++      }
++      return;
++    }
+     boolean passThrough = !StringUtils.isEmpty(query);
+     if (!isCheck) {
+       if (passThrough) {
+@@ -741,6 +747,9 @@ public class SearchManager {
+   }
+ 
+   private void addRecentlyFoundChat (@Nullable TGFoundChat chat, boolean allowAwaitingPool) {
++    if (tdlib.isBotAccount()) {
++      return;
++    }
+     if (isOpen) {
+       if (chat != null) {
+         awaitingFoundChats.add(chat);
+@@ -833,6 +842,7 @@ public class SearchManager {
+   }
+ 
+   private static final int MIN_USERNAME_LENGTH = 2;
++  private static final int MIN_RESOLVABLE_USERNAME_LENGTH = 4;
+ 
+   private void searchGlobalChats (final int currentContextId, final TdApi.ChatList chatList, final @Nullable String query) {
+     if (contextId != currentContextId) {
+@@ -860,7 +870,8 @@ public class SearchManager {
+     };
+     runnable.removeOnCancel(UI.getAppHandler());
+ 
+-    if (StringUtils.isEmpty(query)) {
++    if (StringUtils.isEmpty(query) || (tdlib.isBotAccount() && (usernameQuery.length() < MIN_RESOLVABLE_USERNAME_LENGTH || !TD.matchUsername(usernameQuery)))) {
++      // limit search results to one's that available only for bots
+       clearGlobalChats();
+       clearMessages();
+       onEndReached();
+@@ -869,15 +880,19 @@ public class SearchManager {
+ 
+     tdlib.ui().post(runnable);
+ 
+-    tdlib.send(new TdApi.SearchPublicChats(usernameQuery, null), (remoteChats, error) -> {
++    tdlib.client().send(tdlib.isBotAccount()
++      ? new TdApi.SearchPublicChat(usernameQuery)
++      : new TdApi.SearchPublicChats(usernameQuery, null), result -> {
+       if (contextId == currentContextId) {
+         runnable.cancel();
+         final ArrayList<TGFoundChat> foundChats;
+-        if (error != null) {
+-          Log.i("SearchPublicChats error, showing no results: %s", TD.toErrorString(error));
++        if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
++          Log.i("Public chat search error, showing no results: %s", TD.toErrorString(result));
+           foundChats = null;
+         } else {
+-          long[] chatIds = remoteChats.chatIds;
++          long[] chatIds = result.getConstructor() == TdApi.Chat.CONSTRUCTOR
++            ? new long[] {((TdApi.Chat) result).id}
++            : ((TdApi.Chats) result).chatIds;
+           foundChats = new ArrayList<>(chatIds.length);
+           parseResult(tdlib, listener, searchFlags & (~FLAG_ONLY_CONTACTS), foundChats, chatList, chatIds, usernameQuery, true, null);
+         }
+@@ -957,7 +972,7 @@ public class SearchManager {
+     if (this.contextId != currentContextId || isLoadingMessages) {
+       return;
+     }
+-    if ((searchFlags & FLAG_NEED_MESSAGES) == 0) {
++    if (tdlib.isBotAccount() || (searchFlags & FLAG_NEED_MESSAGES) == 0) {
+       onEndReached();
+       return;
+     }
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/sticker/StickerPreviewView.java b/app/src/main/java/org/thunderdog/challegram/component/sticker/StickerPreviewView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/sticker/StickerPreviewView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/sticker/StickerPreviewView.java
+@@ -39,8 +39,10 @@ import androidx.annotation.RequiresApi;
+ 
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.U;
+ import org.thunderdog.challegram.config.Config;
+ import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.data.TD;
+ import org.thunderdog.challegram.data.TGReaction;
+ import org.thunderdog.challegram.emoji.Emoji;
+ import org.thunderdog.challegram.loader.ImageReceiver;
+@@ -70,6 +72,7 @@ import org.thunderdog.challegram.util.EmojiString;
+ import org.thunderdog.challegram.widget.NoScrollTextView;
+ import org.thunderdog.challegram.widget.PopupLayout;
+ 
++import java.io.File;
+ import java.util.ArrayList;
+ 
+ import me.vkryl.android.AnimatorUtils;
+@@ -79,6 +82,9 @@ import me.vkryl.core.MathUtils;
+ import me.vkryl.core.lambda.Destroyable;
+ import tgx.td.Td;
+ 
++import moe.kirao.mgx.MoexConfig;
++import moe.kirao.mgx.utils.SystemUtils;
++
+ public class StickerPreviewView extends FrameLayoutFix implements FactorAnimator.Target, PopupLayout.AnimatedPopupProvider, BackListener, Destroyable, ThemeChangeListener {
+   private static final OvershootInterpolator OVERSHOOT_INTERPOLATOR = new OvershootInterpolator(1f);
+ 
+@@ -141,6 +147,7 @@ public class StickerPreviewView extends FrameLayoutFix implements FactorAnimator
+   private @Nullable PreviewCallback previewCallback;
+   private @Nullable View holderView;
+   private @Nullable StickerSmallView controllerView;
++  private @Nullable Runnable onInterruptListener;
+   private @PorterDuffColorId int repaintingColorId = ColorId.iconActive;
+ 
+   public void setPreviewCallback (View holderView, PreviewCallback previewCallback) {
+@@ -154,10 +161,18 @@ public class StickerPreviewView extends FrameLayoutFix implements FactorAnimator
+     this.setPreviewCallback(stickerView, stickerView);
+   }
+ 
++  public void setOnInterruptListener (@Nullable Runnable onInterruptListener) {
++    this.onInterruptListener = onInterruptListener;
++  }
++
+   @Override
+   public boolean onBackPressed (boolean fromTop, boolean commit) {
+     if (commit) {
+-      closePreviewIfNeeded();
++      if (onInterruptListener != null) {
++        onInterruptListener.run();
++      } else {
++        closePreviewIfNeeded();
++      }
+     }
+     return true;
+   }
+@@ -338,14 +353,18 @@ public class StickerPreviewView extends FrameLayoutFix implements FactorAnimator
+       GifActor.addFreezeReason(currentSticker.getFullAnimation(), false);
+     }
+     this.currentSticker = sticker;
++    float radius = MoexConfig.stickerShape != MoexConfig.STICKER_SHAPE_DEFAULT ? Screen.dp(Theme.getBubbleMergeRadius()) : 0;
+     if (!sticker.isMasks() && !disableEmojis) {
+       this.emojiString = new EmojiString(sticker.getAllEmoji(), -1, paint);
+     } else {
+       this.emojiString = null;
+     }
+     if (effectSticker == null) layoutReceivers();
++    preview.setRadius(radius);
+     preview.requestFile(sticker.getImage());
++    imageReceiver.setRadius(radius);
+     imageReceiver.requestFile(sticker.getFullImage());
++    gifReceiver.setRadius(radius);
+     gifReceiver.requestFile(sticker.getFullAnimation());
+     if (sticker.isDefaultPremiumStar()) {
+       defaultPremiumStarDrawable = Drawables.get(R.drawable.baseline_premium_star_28);
+@@ -538,6 +557,17 @@ public class StickerPreviewView extends FrameLayoutFix implements FactorAnimator
+             closePreviewIfNeeded();
+           }
+         }
++      } else if (viewId == R.id.btn_saveSticker) {
++        String mime = U.resolveMimeType(sticker.getSticker().sticker.local.path);
++        if (mime.equals("application/x-tgsticker")) {
++          TD.saveToDownloads(new File(sticker.getSticker().sticker.local.path), mime);
++        } else {
++          ViewController<?> context = findRoot();
++          if (context != null) {
++            SystemUtils.saveFileToGallery(context.context(), sticker.getSticker().sticker.local.path);
++          }
++        }
++        closePreviewIfNeeded();
+       } else if (viewId == R.id.btn_removeRecent) {
+         final int stickerId = sticker.getId();
+         if (sticker.isCustomEmoji()) {
+@@ -633,6 +663,24 @@ public class StickerPreviewView extends FrameLayoutFix implements FactorAnimator
+         menu.addView(viewView);
+     }
+ 
++    if (sticker.isFullLoaded()) {
++      ImageView removeRecentView = new ImageView(getContext());
++      removeRecentView.setId(R.id.btn_saveSticker);
++      removeRecentView.setScaleType(ImageView.ScaleType.CENTER);
++      removeRecentView.setOnClickListener(onClickListener);
++      removeRecentView.setImageResource(R.drawable.baseline_file_download_24);
++      removeRecentView.setColorFilter(Theme.getColor(ColorId.textNeutral));
++      themeListenerList.addThemeFilterListener(removeRecentView, ColorId.textNeutral);
++      removeRecentView.setLayoutParams(new ViewGroup.LayoutParams(Screen.dp(48f), ViewGroup.LayoutParams.MATCH_PARENT));
++      removeRecentView.setPadding(Lang.rtl() ? Screen.dp(8f) : 0, 0, Lang.rtl() ? 0 : Screen.dp(8f), 0);
++      RippleSupport.setTransparentBlackSelector(removeRecentView);
++      Views.setClickable(removeRecentView);
++      if (Lang.rtl())
++        menu.addView(removeRecentView, 0);
++      else
++        menu.addView(removeRecentView);
++    }
++
+     if (sticker.isRecent()) {
+       ImageView removeRecentView = new ImageView(getContext());
+       removeRecentView.setId(R.id.btn_removeRecent);
+@@ -941,7 +989,11 @@ public class StickerPreviewView extends FrameLayoutFix implements FactorAnimator
+   @Override
+   public boolean onTouchEvent (MotionEvent event) {
+     if (event.getAction() == MotionEvent.ACTION_DOWN) {
+-      closePreviewIfNeeded();
++      if (onInterruptListener != null) {
++        onInterruptListener.run();
++      } else {
++        closePreviewIfNeeded();
++      }
+     }
+     return true;
+   }
+diff --git a/app/src/main/java/org/thunderdog/challegram/component/sticker/StickerSmallView.java b/app/src/main/java/org/thunderdog/challegram/component/sticker/StickerSmallView.java
+--- a/app/src/main/java/org/thunderdog/challegram/component/sticker/StickerSmallView.java
++++ b/app/src/main/java/org/thunderdog/challegram/component/sticker/StickerSmallView.java
+@@ -52,6 +52,7 @@ import me.vkryl.android.animator.FactorAnimator;
+ import me.vkryl.core.lambda.CancellableRunnable;
+ import me.vkryl.core.lambda.Destroyable;
+ import tgx.td.Td;
++import moe.kirao.mgx.MoexConfig;
+ 
+ public class StickerSmallView extends View implements FactorAnimator.Target, StickerPreviewView.PreviewCallback, Destroyable {
+   public static final float PADDING = 8f;
+@@ -97,6 +98,7 @@ public class StickerSmallView extends View implements FactorAnimator.Target, Sti
+   public void setSticker (@Nullable TGStickerObj sticker) {
+     this.sticker = sticker;
+     this.isAnimation = sticker != null && sticker.isAnimated();
++    float corners = MoexConfig.stickerShape != MoexConfig.STICKER_SHAPE_DEFAULT ? Screen.dp(Theme.getImageRadius()) : 0;
+     resetStickerState();
+     ImageFile imageFile = sticker != null && !sticker.isEmpty() ? sticker.getImage() : null;
+     GifFile gifFile = sticker != null && !sticker.isEmpty() ? sticker.getPreviewAnimation() : null;
+@@ -104,7 +106,9 @@ public class StickerSmallView extends View implements FactorAnimator.Target, Sti
+       throw new RuntimeException("");
+     }
+     contour = sticker != null ? sticker.getContour(Math.min(imageReceiver.getWidth(), imageReceiver.getHeight())) : null;
++    imageReceiver.setRadius(corners);
+     imageReceiver.requestFile(imageFile);
++    gifReceiver.setRadius(corners);
+     gifReceiver.requestFile(gifFile);
+   }
+ 
+@@ -540,7 +544,7 @@ public class StickerSmallView extends View implements FactorAnimator.Target, Sti
+       if (reaction != null) {
+         boolean disableEmoji = isSuggestion || emojiDisabled;
+         reaction.withEffectAnimation(effectAnimation -> {
+-          ((BaseActivity) getContext()).openReactionPreview(tdlib, this, reaction, effectAnimation, left + width / 2, top + height / 2 + (callback != null ? callback.getStickersListTop() : 0), Math.min(width, height) - Screen.dp(PADDING) * 2, callback.getViewportHeight(), disableEmoji);
++          ((BaseActivity) getContext()).openReactionPreview(tdlib, this, reaction, effectAnimation, left + width / 2, top + height / 2 + (callback != null ? callback.getStickersListTop() : 0), Math.min(width, height) - Screen.dp(PADDING) * 2, callback.getViewportHeight(), disableEmoji, null);
+         });
+         return;
+       }
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/FileComponent.java b/app/src/main/java/org/thunderdog/challegram/data/FileComponent.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/FileComponent.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/FileComponent.java
+@@ -851,6 +851,9 @@ public class FileComponent extends BaseComponent implements FileProgressComponen
+     if (needProgress()) {
+       setSubtitle(buildSubtitle());
+     }
++    if (hasPreview && fullPreview == null && createFullPreview() != null && state == TdlibFilesManager.STATE_DOWNLOADED_OR_UPLOADED) {
++      context.invalidateContentReceiver(message != null ? message.id : context.getId(), -1);
++    }
+   }
+ 
+   @Override
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TD.java b/app/src/main/java/org/thunderdog/challegram/data/TD.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/TD.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TD.java
+@@ -146,6 +146,12 @@ import tgx.td.TdConstants;
+ import tgx.td.data.MessageWithProperties;
+ 
+ public class TD {
++  public static boolean hasValidPhotoDimensions (int width, int height) {
++    return width > 0 && height > 0 &&
++      (long) width + height <= 10000 &&
++      (long) Math.max(width, height) < 20L * Math.min(width, height);
++  }
++
+ 
+   public static final int COMBINE_MODE_NONE = 0;
+   public static final int COMBINE_MODE_MEDIA = 1;
+@@ -4079,6 +4085,14 @@ public class TD {
+       return new DownloadedFile(tdlib, voice.voice, voice.mimeType, new TdApi.FileTypeVoiceNote());
+     }
+ 
++    public static DownloadedFile valueOf (Tdlib tdlib, TdApi.Sticker sticker, String mime) {
++      return new DownloadedFile(tdlib, sticker.sticker, mime, new TdApi.FileTypeSticker());
++    }
++
++    public static DownloadedFile valueOf (Tdlib tdlib, TdApi.VideoNote videoNote) {
++      return new DownloadedFile(tdlib, videoNote.video, "video/mp4", new TdApi.FileTypeVideoNote());
++    }
++
+     public int getFileId () {
+       return file.id;
+     }
+@@ -4636,6 +4650,28 @@ public class TD {
+         }
+         return null;
+       }
++      case TdApi.MessageSticker.CONSTRUCTOR: {
++        TdApi.Sticker sticker = ((TdApi.MessageSticker) msg.content).sticker;
++        if (sticker != null && TD.isFileLoaded(sticker.sticker)) {
++          String mime = U.resolveMimeType(sticker.sticker.local.path);
++          return DownloadedFile.valueOf(tdlib, sticker, mime);
++        }
++        return null;
++      }
++      case TdApi.MessageVoiceNote.CONSTRUCTOR: {
++        TdApi.VoiceNote voiceNote = ((TdApi.MessageVoiceNote) msg.content).voiceNote;
++        if (voiceNote != null && TD.isFileLoaded(voiceNote.voice)) {
++          return DownloadedFile.valueOf(tdlib, voiceNote);
++        }
++        return null;
++      }
++      case TdApi.MessageVideoNote.CONSTRUCTOR: {
++        TdApi.VideoNote videoNote = ((TdApi.MessageVideoNote) msg.content).videoNote;
++        if (videoNote != null && TD.isFileLoaded(videoNote.video)) {
++          return DownloadedFile.valueOf(tdlib, videoNote);
++        }
++        return null;
++      }
+     }
+     return null;
+   }
+@@ -4655,7 +4691,7 @@ public class TD {
+         break;
+       }
+       default: {
+-        destDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
++        destDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), BuildConfig.PROJECT_NAME);
+         break;
+       }
+     }
+@@ -4711,7 +4747,7 @@ public class TD {
+     if (!sourceFile.exists()) {
+       return;
+     }
+-    final File destDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
++    final File destDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), BuildConfig.PROJECT_NAME);
+     if (!FileUtils.createDirectory(destDir)) {
+       return;
+     }
+@@ -7133,8 +7169,9 @@ public class TD {
+       final int width = size[0];
+       final int height = size[1];
+ 
++      final boolean sendAsFile = asFiles || (file.getSelfDestructType() == null && !hasValidPhotoDimensions(width, height));
+       final TdApi.InputFile inputFile;
+-      if (asFiles && PhotoGenerationInfo.isEmpty(file)) {
++      if (sendAsFile && PhotoGenerationInfo.isEmpty(file)) {
+         inputFile = TD.createInputFile(file.getFilePath());
+       } else {
+         inputFile = PhotoGenerationInfo.newFile(file);
+@@ -7142,7 +7179,7 @@ public class TD {
+ 
+       TdApi.FormattedText caption = file.getCaption(true, !disableMarkdown);
+ 
+-      if (asFiles) {
++      if (sendAsFile) {
+         content = tdlib.filegen().createThumbnail(new TdApi.InputMessageDocument(new TdApi.InputDocument(inputFile, null, false), caption), isSecretChat);
+       } else {
+         content = tdlib.filegen().createThumbnail(new TdApi.InputMessagePhoto(new TdApi.InputPhoto(inputFile, null, null, null, width, height), caption, showCaptionAboveMedia, file.getSelfDestructType(), hasSpoiler), isSecretChat);
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGChat.java b/app/src/main/java/org/thunderdog/challegram/data/TGChat.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGChat.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGChat.java
+@@ -25,6 +25,7 @@ import androidx.annotation.StringRes;
+ import org.drinkless.tdlib.TdApi;
+ import org.thunderdog.challegram.R;
+ import org.thunderdog.challegram.U;
++import org.thunderdog.challegram.component.chat.MediaPreview;
+ import org.thunderdog.challegram.component.dialogs.ChatView;
+ import org.thunderdog.challegram.config.Config;
+ import org.thunderdog.challegram.core.Lang;
+@@ -66,6 +67,8 @@ import java.util.Map;
+ import java.util.Set;
+ import java.util.concurrent.TimeUnit;
+ 
++import moe.kirao.mgx.MoexConfig;
++
+ import me.vkryl.android.AnimatorUtils;
+ import me.vkryl.android.animator.BounceAnimator;
+ import me.vkryl.android.util.MultipleViewProvider;
+@@ -97,6 +100,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+ 
+   private static final int ARCHIVE_PREVIEW_LIMIT = 9;
+ 
++  private static final float MEDIA_PREVIEW_SIZE = 18f;
++  private static final float MEDIA_PREVIEW_RADIUS = 2f;
++
+   private int flags, listMode;
+ 
+   private static final int CHANGE_COUNTER = 1;
+@@ -645,7 +651,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+             }
+           }
+           if (updatedAlbum) {
+-            setContentPreview(ContentPreview.getAlbumPreview(tdlib, chat.lastMessage, album, true));
++            setMessageContentPreview(chat.lastMessage, ContentPreview.getAlbumPreview(tdlib, chat.lastMessage, album, true));
+             return true;
+           }
+         }
+@@ -686,7 +692,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+             return true;
+           }
+           if (albumChanged) {
+-            setContentPreview(ContentPreview.getAlbumPreview(tdlib, chat.lastMessage, album, true));
++            setMessageContentPreview(chat.lastMessage, ContentPreview.getAlbumPreview(tdlib, chat.lastMessage, album, true));
+           }
+         }
+         if (preview.belongsToRelatedMessage(chatId, messageIds)) {
+@@ -906,7 +912,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+   }
+ 
+   private void setCounter (boolean allowAnimation) {
+-    boolean hasReactions = hasUnreadReactions();
++    boolean hasReactions = hasUnreadReactions() && !MoexConfig.disableReactions;
+     boolean hasMentions = hasUnreadMentions();
+     int unreadCount = getUnreadCount();
+ 
+@@ -1072,7 +1078,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+   }
+ 
+   public boolean needDrawReactionsPreview () {
+-    return isPrivate() && !isSelfChat() && !showDraft();
++    return isPrivate() && !isSelfChat() && !showDraft() && !MoexConfig.disableReactions;
+   }
+ 
+   public @Nullable EmojiStatusHelper.EmojiStatusDrawable getEmojiStatus () {
+@@ -1275,7 +1281,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+       textLeft += prefixWidth;
+     }
+ 
+-    this.textIconsPadding = textIconIds != null && textIconIds.size() > 0 ? Screen.dp(2f) + Screen.dp(18f) * textIconIds.size() : 0;
++    int prefixIconsWidth = (textIconIds != null ? Screen.dp(18f) * textIconIds.size() : 0) +
++      (mediaPreview != null ? mediaPreview.getWidth() + Screen.dp(2f) : 0);
++    this.textIconsPadding = prefixIconsWidth > 0 ? prefixIconsWidth + Screen.dp(2f) : 0;
+ 
+     if (avail > 0 && !StringUtils.isEmpty(text)) {
+       trimmedText = new Text.Builder(text, avail, getTextStyleProvider(listMode), TextColorSets.Regular.LIGHT)
+@@ -1405,6 +1413,8 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+     }
+     visibleMessage = null;
+     currentPreview = null;
++    mediaPreview = null;
++    needMediaPreviewPlayIcon = false;
+ 
+     if (tdlib.hasPasscode(chat)) {
+       flags |= FLAG_CONTENT_HIDDEN;
+@@ -1498,8 +1508,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+     if (msg != null) {
+       flags |= FLAG_MESSAGE;
+       // No need to check tdlib.chatRestrictionReason, because it's already handled above
+-      ContentPreview preview = ContentPreview.getChatListPreview(tdlib, msg.chatId, msg, false);
+-      setContentPreview(preview);
++      setMessageContentPreview(msg, ContentPreview.getChatListPreview(tdlib, msg.chatId, msg, false));
+       visibleMessage = msg;
+     } else {
+       setTextValue(R.string.DeletedMessage);
+@@ -1507,6 +1516,45 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+     }
+   }
+ 
++  private @Nullable MediaPreview mediaPreview;
++  private boolean needMediaPreviewPlayIcon;
++
++  private void setMessageContentPreview (TdApi.Message message, ContentPreview preview) {
++    mediaPreview = buildMediaPreview(message, preview);
++    Tdlib.Album album = preview.getAlbum();
++    TdApi.Message previewMessage = album != null ? album.messages.get(album.messages.size() - 1) : message;
++    needMediaPreviewPlayIcon = needPlayIcon(previewMessage.content, mediaPreview);
++    setContentPreview(preview);
++  }
++
++  @Nullable
++  private MediaPreview buildMediaPreview (TdApi.Message message, ContentPreview preview) {
++    if (Td.hasRestriction(message.restrictionInfo, Settings.instance().needRestrictContent())
++      || isSecretChat()) {
++      return null;
++    }
++    return MediaPreview.valueOf(tdlib, message, preview, Screen.dp(MEDIA_PREVIEW_SIZE), Screen.dp(MEDIA_PREVIEW_RADIUS), true);
++  }
++
++  private static boolean needPlayIcon (TdApi.MessageContent content, @Nullable MediaPreview preview) {
++    if (preview == null || preview.isContentBlurred()) {
++      return false;
++    }
++    return switch (content.getConstructor()) {
++      case TdApi.MessageVideo.CONSTRUCTOR, TdApi.MessageVideoNote.CONSTRUCTOR -> true;
++      case TdApi.MessagePaidMedia.CONSTRUCTOR -> {
++        TdApi.PaidMedia[] media = ((TdApi.MessagePaidMedia) content).media;
++        yield media.length > 0 && media[0].getConstructor() == TdApi.PaidMediaVideo.CONSTRUCTOR;
++      }
++      case TdApi.MessageText.CONSTRUCTOR -> {
++        TdApi.LinkPreview linkPreview = ((TdApi.MessageText) content).linkPreview;
++        yield linkPreview != null && (linkPreview.type.getConstructor() == TdApi.LinkPreviewTypeVideo.CONSTRUCTOR ||
++          linkPreview.type.getConstructor() == TdApi.LinkPreviewTypeVideoNote.CONSTRUCTOR);
++      }
++      default -> false;
++    };
++  }
++
+   private TdApi.Message visibleMessage;
+ 
+   @Override
+@@ -1574,7 +1622,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+         }
+       }
+     }
+-    if (preview.emoji != null) {
++    if (preview.emoji != null && mediaPreview == null) {
+       addIcon(preview.emoji.iconRepresentation);
+     }
+     this.textIconColorId = ColorId.chatListIcon;
+@@ -1599,7 +1647,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+   public void onContentPreviewChanged (long chatId, long messageId, ContentPreview newPreview, ContentPreview oldPreview) {
+     tdlib.ui().post(() -> {
+       if (actualPreview() == oldPreview) {
+-        setContentPreview(newPreview);
++        setMessageContentPreview(chat.lastMessage, newPreview);
+         currentViews.invalidate();
+       }
+     });
+@@ -1609,6 +1657,15 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
+     return textIconIds != null ? textIconIds.size() : 0;
+   }
+ 
++  @Nullable
++  public MediaPreview getMediaPreview () {
++    return mediaPreview;
++  }
++
++  public boolean needMediaPreviewPlayIcon () {
++    return needMediaPreviewPlayIcon;
++  }
++
+   public Text getPrefix () {
+     return (flags & FLAG_HAS_PREFIX) != 0 ? prefix : null;
+   }
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java b/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGMessage.java
+@@ -175,6 +175,7 @@ import tgx.td.MessageId;
+ import tgx.td.Td;
+ import tgx.td.TdExt;
+ import tgx.td.data.MessageWithProperties;
++import moe.kirao.mgx.MoexConfig;
+ 
+ public abstract class TGMessage implements InvalidateContentProvider, TdlibDelegate, FactorAnimator.Target, Comparable<TGMessage>, Counter.Callback, TGAvatars.Callback, TranslationsManager.Translatable, TdlibForumTopicManager.Observer {
+   private static final int MAXIMUM_CHANNEL_MERGE_TIME_DIFF = 150;
+@@ -326,6 +327,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   public static final int REACTIONS_DRAW_MODE_BUBBLE = 0;
+   public static final int REACTIONS_DRAW_MODE_FLAT = 1;
+   public static final int REACTIONS_DRAW_MODE_ONLY_ICON = 2;
++  public static final int REACTIONS_DRAW_MODE_NONE = 3;
+ 
+   private final TranslationsManager mTranslationsManager;
+ 
+@@ -631,15 +633,9 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+ 
+   // Value Generators
+ 
+-  private String genTime () {
+-    if (isEventLog()) {
+-      return Lang.getRelativeTimestampShort(msg.date, TimeUnit.SECONDS);
+-    } else if (isSponsoredMessage()) {
+-      return Lang.getString(sponsoredMessage.isRecommended ? R.string.RecommendedSign : R.string.SponsoredSign);
+-    }
+-    StringBuilder b = new StringBuilder();
+-    if (msg instanceof HistoryMessage && liveEdge(true) == 0) {
+-      b.append(Lang.getString(R.string.DeletedMessage)).append(" · ");
++  private @Nullable String getTimeSignature () {
++    if (isEventLog() || isSponsoredMessage()) {
++      return null;
+     }
+     String signature;
+     if (isChannel() && !StringUtils.isEmpty(msg.authorSignature)) {
+@@ -659,11 +655,28 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     } else {
+       signature = null;
+     }
++    return StringUtils.isEmpty(signature) ? null : Strings.limit(signature, 18);
++  }
++
++  private String genTime () {
++    return genTime(getTimeSignature());
++  }
++
++  private String genTime (@Nullable CharSequence signature) {
++    if (isEventLog()) {
++      return Lang.getRelativeTimestampShort(msg.date, TimeUnit.SECONDS);
++    } else if (isSponsoredMessage()) {
++      return Lang.getString(sponsoredMessage.isRecommended ? R.string.RecommendedSign : R.string.SponsoredSign);
++    }
++    StringBuilder b = new StringBuilder();
++    if (msg instanceof HistoryMessage && liveEdge(true) == 0) {
++      b.append(Lang.getString(R.string.DeletedMessage)).append(" · ");
++    }
+     if (!StringUtils.isEmpty(signature)) {
+       if (Fonts.isLtrCharSupported()) {
+         b.append(Strings.LTR_CHAR);
+       }
+-      b.append(Strings.limit(signature, 18));
++      b.append(signature);
+       if (Fonts.isLtrCharSupported()) {
+         b.append(Strings.LTR_CHAR);
+       }
+@@ -1366,6 +1379,9 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     if ((flags & FLAG_LAYOUT_BUILT) != 0) {
+       updateContentPositions(true);
+       buildContent(pContentMaxWidth);
++      if (useBubbles()) {
++        layoutBubbleTime();
++      }
+       buildBubble(false);
+       int oldHeight = height;
+       height = computeHeight();
+@@ -2208,7 +2224,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+         );
+       }
+ 
+-      int right = pTicksLeft - (shouldShowTicks() ? Icons.getSingleTickWidth() + Screen.dp(2.5f) : 0); //needMetadata ? pTimeLeft - Screen.dp(4f) : pTicksLeft;
++      int right = pTicksLeft - (shouldShowTicks() || isSending() ? Icons.getSingleTickWidth() + Screen.dp(2.5f) : 0); //needMetadata ? pTimeLeft - Screen.dp(4f) : pTicksLeft;
+       if (needDrawChannelIconInHeader() && hAuthorNameT != null) {
+         right -= isChannelHeaderCounter.getScaledWidth(Screen.dp(1));
+       }
+@@ -2253,8 +2269,10 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+         if (getViewCountMode() == VIEW_COUNT_MAIN) {
+           shareCounter.draw(c, right, top, Gravity.RIGHT, 1f, view, getTimePartIconColorId());
+           right -= shareCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
+-          viewCounter.draw(c, right, top, Gravity.RIGHT, 1f, view, getTimePartIconColorId());
+-          right -= viewCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
++          if (!isSending()) {
++            viewCounter.draw(c, right, top, Gravity.RIGHT, 1f, view, getTimePartIconColorId());
++            right -= viewCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
++          }
+         }
+       }
+ 
+@@ -3412,7 +3430,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+ 
+     if (useBubbles()) {
+       // time part
+-      pTimeWidth = (int) U.measureText(time, mTimeBubble());
++      layoutBubbleTime();
+ 
+       // header part
+       int maxWidth = (allowMessageHorizontalExtend() ? pRealContentMaxWidth : getContentWidth()) + getBubblePaddingRight() + getBubblePaddingRight() - (xBubblePadding + xBubblePaddingSmall) * 2;
+@@ -3470,7 +3488,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     int totalMaxWidth = currentWidth - xContentLeft - Screen.dp(4f);
+     int max = totalMaxWidth - timePaddingRight - pTimeWidth;
+ 
+-    if (shouldShowTicks()) {
++    if (shouldShowTicks() || isSending()) {
+       max -= Screen.dp(3f) + Icons.getSingleTickWidth() + Screen.dp(3f);
+     }
+ 
+@@ -3740,6 +3758,22 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+ 
+   private int bubbleTimePartWidth;
+ 
++  private void layoutBubbleTime () {
++    String signature = getTimeSignature();
++    if (signature != null) {
++      time = genTime(signature);
++      if (useBubble()) {
++        pTimeWidth = (int) U.measureText(time, mTimeBubble());
++        int maxWidth = (allowBubbleHorizontalExtend() ? pRealContentMaxWidth : computeBubbleWidth()) + getBubblePaddingLeft() + getBubblePaddingRight() - Screen.dp(11f) - xBubblePadding - xBubblePaddingSmall;
++        int overflow = computeBubbleTimePartWidth(false, true) - maxWidth;
++        if (overflow > 0) {
++          time = genTime(TextUtils.ellipsize(signature, mTimeBubble(), U.measureText(signature, mTimeBubble()) - overflow, TextUtils.TruncateAt.END));
++        }
++      }
++    }
++    pTimeWidth = (int) U.measureText(time, mTimeBubble());
++  }
++
+   protected final int getBubbleTimePartWidth () {
+     return useBubbles() && useBubbleTime() ? bubbleTimePartWidth : 0;
+   }
+@@ -3974,6 +4008,14 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     return getActualRightContentEdge() - timePartWidth;
+   }
+ 
++  protected int getBubbleTimePartStartX (MessageView view, int innerWidth) {
++    if (Config.MOVE_BUBBLE_TIME_RTL_TO_LEFT && moveBubbleTimePartToLeft()) {
++      return getActualLeftContentEdge() + Screen.dp(10f);
++    } else {
++      return getAbsolutelyRealRightContentEdge(view, innerWidth + Screen.dp(11f));
++    }
++  }
++
+   protected int getBubbleTimePartOffsetY () {
+     return Screen.dp(8f);
+   }
+@@ -4041,29 +4083,26 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     }
+ 
+     int innerWidth = computeBubbleTimePartWidth(false);
+-    int startX;
+ 
+     final boolean isSending = isSending();
+     final boolean isFailed = isFailed();
+ 
+-    boolean reverseOrder;
++    final boolean isMsgSticker = msg.content.getConstructor() == TdApi.MessageSticker.CONSTRUCTOR;
++    final boolean hideStickerTimestamp = MoexConfig.hideStickerTimestamp;
+ 
+-    if ((reverseOrder = Config.MOVE_BUBBLE_TIME_RTL_TO_LEFT && moveBubbleTimePartToLeft())) {
+-      startX = getActualLeftContentEdge() + Screen.dp(10f);
+-    } else {
+-      startX = getAbsolutelyRealRightContentEdge(view, innerWidth + Screen.dp(11f));
+-    }
++    int startX = getBubbleTimePartStartX(view, innerWidth);
+     int startY = bottomContentEdge - getBubbleTimePartHeight() - getBubbleTimePartOffsetY();
+     if (commentButton.isVisible() && commentButton.isInline()) {
+       startY -= commentButton.getAnimatedHeight(0, commentButton.getVisibility());
+     }
+ 
+-    if (backgroundColor != 0) {
+-      startY -= Screen.dp(4f);
++    if (backgroundColor != 0 && !(isMsgSticker && hideStickerTimestamp)) {
++      startY -= Screen.dp(isMsgSticker ? 6f : 4f);
+       RectF rectF = Paints.getRectF();
+       int padding = Screen.dp(6f);
++      int rad = Screen.dp(MoexConfig.stickerShape != MoexConfig.STICKER_SHAPE_DEFAULT ? Theme.getBubbleMergeRadius() - 2 : 12f);
+       rectF.set(startX - padding, startY, startX + innerWidth + padding, startY + Screen.dp(21f));
+-      c.drawRoundRect(rectF, Screen.dp(12f), Screen.dp(12f), Paints.fillingPaint(backgroundColor));
++      c.drawRoundRect(rectF, rad, rad, Paints.fillingPaint(backgroundColor));
+       startY -= Screen.dp(1f);
+     }
+ 
+@@ -4091,19 +4130,23 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+           iconPaint
+         );
+         startX += clockWidth;
+-      } else {
++      } else if (!(isMsgSticker && hideStickerTimestamp)) {
+         viewCounter.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
+         startX += viewCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
+       }
+-      shareCounter.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
+-      startX += shareCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
++      if (!(isMsgSticker && hideStickerTimestamp)) {
++        shareCounter.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
++        startX += shareCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
++      }
+     }
+-    if (replyCounter.getVisibility() > 0f) {
++    if (replyCounter.getVisibility() > 0f && !(isMsgSticker && hideStickerTimestamp)) {
+       replyCounter.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
+       startX += replyCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
+     }
+-    isPinned.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
+-    startX += isPinned.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
++    if (!(isMsgSticker && hideStickerTimestamp)) {
++      isPinned.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
++      startX += isPinned.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
++    }
+ 
+     if (shouldShowMessageRestrictedWarning()) {
+       if (isRestrictedByTelegram()) {
+@@ -4136,21 +4179,21 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+       startX += isTranslatedCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
+     }
+ 
+-    if (time != null) {
++    if (time != null && !(isMsgSticker && hideStickerTimestamp)) {
+       c.drawText(time, startX, startY + Screen.dp(15.5f), Paints.colorPaint(mTimeBubble(), textColor));
+       startX += pTimeWidth;
+     }
+ 
+-    if (isOutgoingBubble() || (isSending && getViewCountMode() != VIEW_COUNT_MAIN)) {
++    if (!(isMsgSticker && hideStickerTimestamp) && (isOutgoingBubble() || (isSending && getViewCountMode() != VIEW_COUNT_MAIN))) {
+       int top;
+ 
+-      startX += Screen.dp(3.5f);
++      startX += Screen.dp(3f);
+ 
+       if (isSending) {
+         top = startY + Screen.dp(5f);
+         startX += Screen.dp(1f);
+       } else {
+-        top = startY + Screen.dp(4.5f);
++        top = startY + Screen.dp(5f);
+       }
+ 
+       if (isFailed) {
+@@ -5576,7 +5619,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   }
+ 
+   public boolean canBeReacted () {
+-    return !isSponsoredMessage() && !isEventLog() && !Td.isEmpty(messageAvailableReactions) && (tdlib.hasPremium() || Td.hasNonPremiumReactions(messageAvailableReactions));
++    return !isSponsoredMessage() && !isEventLog() && !Td.isEmpty(messageAvailableReactions) && !MoexConfig.disableReactions && (tdlib.hasPremium() || Td.hasNonPremiumReactions(messageAvailableReactions));
+   }
+ 
+   public boolean canBeSaved () {
+@@ -5646,7 +5689,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+       }
+       result = true;
+     }
+-    if (containsUnreadReactions() && !BitwiseUtils.hasFlag(flags, FLAG_IGNORE_REACTIONS_VIEW)) {
++    if (containsUnreadReactions() && !BitwiseUtils.hasFlag(flags, FLAG_IGNORE_REACTIONS_VIEW) && !MoexConfig.disableReactions) {
+       flags |= FLAG_IGNORE_REACTIONS_VIEW;
+ 
+       highlightUnreadReactions();
+@@ -6532,7 +6575,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     return BitwiseUtils.hasFlag(flags, MESSAGE_FLAG_BELOW_HEADER);
+   }
+ 
+-  private boolean isBottomMessage () {
++  protected final boolean isBottomMessage () {
+     return (flags & MESSAGE_FLAG_IS_BOTTOM) != 0;
+   }
+ 
+@@ -8427,8 +8470,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+ 
+   // Icons
+ 
+-  private static Drawable iQuickTranslate, iQuickStopTranslate, iQuickReply, iQuickShare, iBadge;
+-  private static String shareText, replyText, translateText, translateStopText;
++  private static Drawable iQuickTranslate, iQuickStopTranslate, iQuickReply, iQuickEdit, iQuickShare, iQuickFeatured, iBadge;
++  private static String editText, shareText, featuredText, replyText, translateText, translateStopText;
+   private static boolean initialized;
+ 
+   private static void initResources () {
+@@ -8436,6 +8479,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+     iBadge = Drawables.get(res, R.drawable.baseline_keyboard_arrow_down_20);
+     iQuickReply = Drawables.get(res, R.drawable.baseline_reply_24);
+     iQuickShare = Drawables.get(res, R.drawable.baseline_forward_24);
++    iQuickEdit = Drawables.get(res, R.drawable.baseline_edit_24);
++    iQuickFeatured = Drawables.get(res, R.drawable.baseline_bookmark_24);
+     iQuickTranslate = Drawables.get(res, R.drawable.baseline_translate_24);
+     iQuickStopTranslate = Drawables.get(res, R.drawable.baseline_translate_off_24);
+     initBubbleResources();
+@@ -8444,6 +8489,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   private static void initTexts () {
+     if (mQuickText != null) {
+       shareText = Lang.getString(R.string.SwipeShare);
++      editText = Lang.getString(R.string.edit);
++      featuredText = Lang.getString(R.string.SavedMessages);
+       replyText = Lang.getString(R.string.SwipeReply);
+       translateText = Lang.getString(R.string.Translate);
+       translateStopText = Lang.getString(R.string.TranslateOff);
+@@ -8455,7 +8502,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   }
+ 
+   private static boolean isStaticText (int res) {
+-    return res == R.string.SwipeShare || res == R.string.SwipeReply;
++    return res == R.string.SwipeShare || res == R.string.edit || res == R.string.SavedMessages || res == R.string.SwipeReply;
+   }
+ 
+   public static void processLanguageEvent (@Lang.EventType int eventType, int arg1) {
+@@ -8931,7 +8978,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+       return valueOfError(context, msg, t);
+     }
+     String unsupportedText = Lang.getString(unsupportedStringRes);
+-    TGMessageText text = new TGMessageText(context, msg, new TdApi.FormattedText(unsupportedText, new TdApi.TextEntity[]{
++    TGMessageText text = new TGMessageUnsupported(context, msg, new TdApi.FormattedText(unsupportedText, new TdApi.TextEntity[]{
+       new TdApi.TextEntity(0, unsupportedText.length(), new TdApi.TextEntityTypeItalic())
+     }));
+     text.addMessageFlags(FLAG_UNSUPPORTED);
+@@ -9019,7 +9066,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   }
+ 
+   public final boolean useReactionBubbles () {
+-    return manager().useReactionBubbles() || forceReactionBubbles();
++    return (manager().useReactionBubbles() || forceReactionBubbles()) && !MoexConfig.disableReactions;
+   }
+ 
+   protected final boolean forceReactionBubbles () {
+@@ -9357,6 +9404,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+ 
+     final boolean canReply = Settings.instance().needChatQuickReply() && messagesController().canWriteMessagesOrWaitingForReply() && !messagesController().needTabs() && canReplyTo();
+     final boolean canShare = Settings.instance().needChatQuickShare() && !messagesController().isSecretChat() && canBeForwarded();
++    final boolean canFeatured = MoexConfig.quickFeatured && !messagesController().isSecretChat() && canBeForwarded();
++    final boolean canEdit = MoexConfig.quickEdit && canEditText();
+ 
+     leftActions.clear();
+     rightActions.clear();
+@@ -9418,13 +9467,23 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+       }
+     }
+ 
+-
+-
+     if (canShare) {
+       leftActions.add(new SwipeQuickAction(shareText, iQuickShare, () -> {
+         messagesController().shareMessages(getAllMessages(), false);
+       }, true, false));
+     }
++
++    if (canEdit) {
++      rightActions.add(new SwipeQuickAction(editText, iQuickEdit, () -> {
++        getMessageWithProperties(msg -> messagesController().editMessage(msg));
++      }, true, false));
++    }
++
++    if (canFeatured) {
++      leftActions.add(new SwipeQuickAction(featuredText, iQuickFeatured, () -> {
++        tdlib.forwardMessage(tdlib.selfChatId(), null, getChatId(), getId(), null);
++      }, true, false));
++    }
+   }
+ 
+   public ArrayList<SwipeQuickAction> getLeftQuickReactions () {
+@@ -9492,6 +9551,10 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+   }
+ 
+   private int getReactionsDrawMode () {
++    if (MoexConfig.disableReactions) {
++      return REACTIONS_DRAW_MODE_NONE;
++    }
++
+     if (useReactionBubbles()) {
+       return REACTIONS_DRAW_MODE_BUBBLE;
+     }
+@@ -9762,7 +9825,10 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
+           nextSetReactionAnimation.fullscreenEmojiFinished = true;
+         }
+ 
+-        context().openReactionPreview(tdlib, null, reaction, effectAnimation, startX, startY, Screen.dp(30), -1, true);
++        context().openReactionPreview(tdlib, null, reaction, effectAnimation, startX, startY, Screen.dp(30), -1, true, () -> {
++          finishAnimation.cancel();
++          finishRunnable.run();
++        });
+         tdlib().ui().postDelayed(finishAnimation, 7500l);
+       });
+     }
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGMessageMedia.java b/app/src/main/java/org/thunderdog/challegram/data/TGMessageMedia.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGMessageMedia.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGMessageMedia.java
+@@ -19,6 +19,7 @@ import android.graphics.RectF;
+ import android.os.SystemClock;
+ import android.view.MotionEvent;
+ import android.view.View;
++import android.view.ViewConfiguration;
+ import android.view.ViewParent;
+ 
+ import androidx.annotation.NonNull;
+@@ -730,7 +731,7 @@ public class TGMessageMedia extends TGMessage {
+ 
+   // Hot touch
+ 
+-  private boolean scheduledHotOpen, hotOpened;
++  private boolean scheduledHotOpen, hotOpened, hotReopen;
+   private float hotStartX, hotStartY;
+   private CancellableRunnable hotOpen;
+ 
+@@ -756,6 +757,7 @@ public class TGMessageMedia extends TGMessage {
+       public void act () {
+         if (scheduledHotOpen && hotOpen == this) {
+           hotOpen = null;
++          scheduledHotOpen = false;
+           openHot(view);
+         }
+       }
+@@ -780,10 +782,21 @@ public class TGMessageMedia extends TGMessage {
+         if (c != null) {
+           c.hideSoftwareKeyboard();
+         }
+-        secretController = MediaViewController.openSecret(this);
+-        if (secretController == null) {
++        secretController = MediaViewController.openSecret(this, hotReopen);
++        if (secretController == null || secretController.isDestroyed()) {
+           currentParent.requestDisallowInterceptTouchEvent(false);
+           hotOpened = false;
++          secretController = null;
++        } else {
++          MediaViewController controller = secretController;
++          controller.addDestroyListener(() -> {
++            if (secretController == controller) {
++              currentParent.requestDisallowInterceptTouchEvent(false);
++              hotOpened = false;
++              currentParent = null;
++              secretController = null;
++            }
++          });
+         }
+       }
+     }
+@@ -865,6 +878,7 @@ public class TGMessageMedia extends TGMessage {
+       switch (e.getAction()) {
+         case MotionEvent.ACTION_DOWN: {
+           cancelScheduledHotOpening(view, false);
++          hotReopen = !isOutgoing() && isHotTimerStarted();
+           hotStartX = e.getX();
+           hotStartY = e.getY();
+           scheduledHotOpen = hotStartX >= cellLeft && hotStartX <= cellRight && hotStartY >= cellTop && hotStartY <= cellBottom;
+@@ -875,9 +889,12 @@ public class TGMessageMedia extends TGMessage {
+           break;
+         }
+         case MotionEvent.ACTION_MOVE: {
+-          if (scheduledHotOpen && Math.max(Math.abs(hotStartX - e.getX()), Math.abs(hotStartY - e.getY())) > Screen.getTouchSlop()) {
+-            cancelScheduledHotOpening(view, false);
+-            return true;
++          if (Math.max(Math.abs(hotStartX - e.getX()), Math.abs(hotStartY - e.getY())) > Screen.getTouchSlop()) {
++            hotReopen = false;
++            if (scheduledHotOpen) {
++              cancelScheduledHotOpening(view, false);
++              return true;
++            }
+           }
+           break;
+         }
+@@ -892,9 +909,12 @@ public class TGMessageMedia extends TGMessage {
+         }
+         case MotionEvent.ACTION_UP: {
+           if (scheduledHotOpen) {
+-            cancelScheduledHotOpening(view, true);
++            cancelScheduledHotOpening(view, !hotReopen);
++            if (hotReopen) {
++              openHot(view);
++            }
+           }
+-          if (hotOpened) {
++          if (hotOpened && !(hotReopen && e.getEventTime() - e.getDownTime() < ViewConfiguration.getLongPressTimeout())) {
+             closeHot(view, false, true);
+           }
+           break;
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGMessagePoll.java b/app/src/main/java/org/thunderdog/challegram/data/TGMessagePoll.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGMessagePoll.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGMessagePoll.java
+@@ -381,7 +381,7 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+     }*/
+ 
+     this.clickHelper = new ClickHelper(this);
+-    this.state = new PollState(tdlib, poll, needShowResults(poll));
++    this.state = new PollState(tdlib, poll, needExposeResults(poll));
+     if (!poll.isAnonymous || isMultiChoicePoll()) {
+       this.isButtonActive = new BoolAnimator(ANIMATOR_BUTTON, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 120l);
+       this.button = new ReplaceAnimator<>(animator -> this.invalidate());
+@@ -726,10 +726,11 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+       int optionHeight = getOptionHeight(option.text);
+       int rightX = startX + maxWidth + (useBubbles() ? getBubblePaddingRight() : 0);
+ 
+-      if (visibility < 1f) {
++      if (visibility < 1f || canVote(false)) {
+         // separator
++        float separatorAlpha = canVote(false) ? 1f : 1f - visibility;
+         int lineY = startY + optionHeight - Screen.separatorSize();
+-        c.drawLine(startX + Screen.dp(34f), lineY, rightX, lineY, Paints.getProgressPaint(ColorUtils.alphaColor(1f - visibility, getSeparatorColor()),  Screen.separatorSize()));
++        c.drawLine(startX + Screen.dp(34f), lineY, rightX, lineY, Paints.getProgressPaint(ColorUtils.alphaColor(separatorAlpha, getSeparatorColor()),  Screen.separatorSize()));
+       }
+ 
+       if (highlightOptionId == optionId) {
+@@ -742,10 +743,10 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+       }
+ 
+       float progress = getResultProgress(optionId);
+-      float stateVisibility = visibility >= .5f ? 0f : 1f - visibility / .5f;
+-      int progressRadius = Screen.dp(9f);
++      float stateVisibility = canVote(false) ? 1f : (visibility >= .5f ? 0f : 1f - visibility / .5f);
++      int progressRadius = Screen.dp(7f);
+       int progressCx = startX + Screen.dp(12f);
+-      int progressCy = startY + Screen.dp(22f);
++      int progressCy = startY + optionHeight - Screen.separatorSize() - Screen.dp(9f);
+       if (stateVisibility > 0f) {
+         int circleColor = ColorUtils.alphaColor(stateVisibility * (isMultiChoicePoll() ? 1f - option.getSelectionFactor() : 1f - progress), decentColor);
+         if (isMultiChoicePoll()) {
+@@ -789,8 +790,10 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+       int fromX = startX + Screen.dp(34f);
+       int toX = startX + maxWidth;
+       if (visibility > 0f) {
+-        c.drawLine(fromX, lineY, fromX + (float) (toX - fromX) * getResultRatio(optionId), lineY, Paints.getProgressPaint(ColorUtils.alphaColor(visibility, lineColor),
+-                Screen.dp(3f)));
++        if (!canVote(false)) {
++          c.drawLine(fromX, lineY, fromX + (float) (toX - fromX) * getResultRatio(optionId), lineY, Paints.getProgressPaint(ColorUtils.alphaColor(visibility, lineColor),
++                  Screen.dp(3f)));
++        }
+         c.drawText(option.percentageStr, fromX - option.percentageStrWidth - Screen.dp(8f), optionTextY + textOffset, Paints.getMediumTextPaint(13f, ColorUtils.alphaColor(visibility, textColor), false));
+       }
+ 
+@@ -854,7 +857,7 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+         // int dy = (int) (!isMultiChoicePoll() && !isAnonymous() ? Screen.dp(7f) * getResultsVisibility() : 0);
+         entry.item.text.draw(c, x, y, null, (1f - .4f * (1f - isButtonActive.getFloatValue())) * entry.getVisibility());
+         if (commonProgress != null && entry.item.id == R.id.btn_vote) {
+-          final float stateVisibility = visibility >= .5f ? 0f : 1f - visibility / .5f;
++          final float stateVisibility = canVote(false) ? 1f : (visibility >= .5f ? 0f : 1f - visibility / .5f);
+           commonProgress.forceColor(ColorUtils.alphaColor(stateVisibility * getCommonProgress() * entry.getVisibility(), Theme.getColor(getProgressColorId())));
+           int radius = Screen.dp(3);
+           x += entry.item.text.getWidth() + radius + Screen.dp(7f);
+@@ -992,6 +995,10 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+     return !needShowResults(poll);
+   }
+ 
++  private boolean needExposeResults (TdApi.Poll poll) {
++    return !poll.isAnonymous || needShowResults(poll);
++  }
++
+   private boolean needShowResults (TdApi.Poll poll) {
+     if (poll.isClosed)
+       return true;
+@@ -1055,7 +1062,7 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+     boolean animated = !changed && needAnimateChanges();
+     if (animated) {
+       resetPollAnimation(true);
+-      futureState = new PollState(tdlib, updatedPoll, needShowResults(updatedPoll));
++      futureState = new PollState(tdlib, updatedPoll, needExposeResults(updatedPoll));
+       setRecentVoters(updatedPoll.recentVoterIds, true);
+       setButton(true);
+       if (recentVoters != null) {
+@@ -1108,7 +1115,7 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+       animator.animateTo(1f);
+     } else {
+       resetPollAnimation(false);
+-      this.state = new PollState(tdlib, updatedPoll, needShowResults(updatedPoll));
++      this.state = new PollState(tdlib, updatedPoll, needExposeResults(updatedPoll));
+       setRecentVoters(updatedPoll.recentVoterIds, false);
+       if (recentVoters != null) {
+         invalidateContentReceiver();
+@@ -1214,7 +1221,7 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+       boolean showResults = needShowResults(state.poll);
+       setTotalVoterCount(state.poll, true);
+       setPollStatus(state.poll.isClosed ? POLL_STATUS_CLOSED : POLL_STATUS_ANONYMOUS);
+-      setPercentages(showResults, state.poll.options, state.poll.optionOrder);
++      setPercentages(needExposeResults(state.poll), state.poll.options, state.poll.optionOrder);
+       int[] correctOptionIds = state.poll.type.getConstructor() == TdApi.PollTypeQuiz.CONSTRUCTOR ? ((TdApi.PollTypeQuiz) state.poll.type).correctOptionIds : null;
+       for (int optionId = 0; optionId < state.poll.options.length; optionId++) {
+         boolean isCorrect = correctOptionIds != null && ArrayUtils.contains(correctOptionIds, optionId);
+@@ -1249,7 +1256,7 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+     if (options == null)
+       return;
+     final float visibility = getResultsVisibility();
+-    final float stateVisibility = visibility >= .5f ? 0f : 1f - visibility / .5f;
++    final float stateVisibility = canVote(false) ? 1f : (visibility >= .5f ? 0f : 1f - visibility / .5f);
+     final int progressColor = Theme.getColor(getProgressColorId());
+     if (isMultiChoicePoll()) {
+       float maxProgress = 0f;
+@@ -1653,10 +1660,10 @@ public class TGMessagePoll extends TGMessage implements ClickHelper.Delegate, Co
+ 
+   private int getOptionHeight (@Nullable TextWrapper text) {
+     if (text == null) {
+-      return Screen.dp(46f);
++      return Screen.dp(52f);
+     }
+     return Math.max(
+-      Screen.dp(46f),
++      Screen.dp(52f),
+       Math.max(
+         Screen.dp(8f),
+         (Screen.dp(46f) / 2 - text.getLineHeight() / 2)
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGMessageSticker.java b/app/src/main/java/org/thunderdog/challegram/data/TGMessageSticker.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGMessageSticker.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGMessageSticker.java
+@@ -17,6 +17,7 @@ package org.thunderdog.challegram.data;
+ import android.graphics.Canvas;
+ import android.graphics.Path;
+ import android.graphics.Rect;
++import android.graphics.RectF;
+ import android.view.MotionEvent;
+ import android.view.View;
+ 
+@@ -39,6 +40,7 @@ import org.thunderdog.challegram.loader.Receiver;
+ import org.thunderdog.challegram.loader.gif.GifBridge;
+ import org.thunderdog.challegram.loader.gif.GifFile;
+ import org.thunderdog.challegram.loader.gif.GifReceiver;
++import org.thunderdog.challegram.support.ViewSupport;
+ import org.thunderdog.challegram.telegram.AnimatedEmojiListener;
+ import org.thunderdog.challegram.telegram.TdlibEmojiManager;
+ import org.thunderdog.challegram.telegram.TdlibThread;
+@@ -62,6 +64,8 @@ import me.vkryl.core.collection.LongSet;
+ import tgx.td.Td;
+ import tgx.td.TdConstants;
+ 
++import moe.kirao.mgx.MoexConfig;
++
+ public class TGMessageSticker extends TGMessage implements AnimatedEmojiListener, TdlibEmojiManager.Watcher {
+   private @Nullable TdApi.DiceStickers sticker;
+   private @Nullable TdApi.FormattedText formattedText;
+@@ -516,10 +520,57 @@ public class TGMessageSticker extends TGMessage implements AnimatedEmojiListener
+     return sticker != null ? sticker.setId : 0;
+   }
+ 
++  private boolean useStickerAppearance () {
++    TdApi.Sticker sticker = getBaseSticker();
++    return specialType == SPECIAL_TYPE_NONE && sticker != null && sticker.setId != TdConstants.TELEGRAM_ANIMATED_EMOJI_STICKER_SET_ID;
++  }
++
++  private boolean useStickerTimePosition (int position) {
++    return MoexConfig.stickerTimePosition == position && !MoexConfig.hideStickerTimestamp && useBubbles() && !useForward() && useStickerAppearance();
++  }
++
++  private final Path shapeClipPath = new Path();
++  private final RectF shapeClipRect = new RectF();
++  private final float[] shapeClipRadii = new float[4];
++
++  private int clipStickerShape (Canvas c, int left, int top, int right, int bottom) {
++    if (MoexConfig.stickerShape == MoexConfig.STICKER_SHAPE_DEFAULT || !useStickerAppearance()) {
++      return Integer.MIN_VALUE;
++    }
++    float topLeft, topRight, bottomRight, bottomLeft;
++    if (MoexConfig.stickerShape == MoexConfig.STICKER_SHAPE_BUBBLE) {
++      float defaultRadius = Screen.dp(Theme.getBubbleDefaultRadius());
++      float mergeRadius = Screen.dp(Theme.getBubbleMergeRadius());
++      boolean alignRight = alignBubbleRight();
++      boolean mergeTop = !headerDisabled();
++      boolean mergeBottom = !isBottomMessage();
++      topLeft = mergeTop && !alignRight ? mergeRadius : defaultRadius;
++      topRight = mergeTop && alignRight ? mergeRadius : defaultRadius;
++      bottomRight = mergeBottom && alignRight ? mergeRadius : defaultRadius;
++      bottomLeft = mergeBottom && !alignRight ? mergeRadius : defaultRadius;
++    } else {
++      topLeft = topRight = bottomRight = bottomLeft = Screen.dp(Theme.getBubbleMergeRadius());
++    }
++    if (shapeClipRect.left != left || shapeClipRect.top != top || shapeClipRect.right != right || shapeClipRect.bottom != bottom ||
++      shapeClipRadii[0] != topLeft || shapeClipRadii[1] != topRight || shapeClipRadii[2] != bottomRight || shapeClipRadii[3] != bottomLeft) {
++      shapeClipRect.set(left, top, right, bottom);
++      shapeClipRadii[0] = topLeft;
++      shapeClipRadii[1] = topRight;
++      shapeClipRadii[2] = bottomRight;
++      shapeClipRadii[3] = bottomLeft;
++      shapeClipPath.rewind();
++      DrawAlgorithms.buildPath(shapeClipPath, shapeClipRect, topLeft, topRight, bottomRight, bottomLeft);
++    }
++    return ViewSupport.clipPath(c, shapeClipPath);
++  }
++
+   @Override
+   protected void buildContent (int origMaxWidth) {
+     final TdApi.Sticker sticker = getBaseSticker();
+     float max = Screen.dp(useForward() ? MAX_STICKER_FORWARD_SIZE : MAX_STICKER_SIZE);
++    if (useStickerAppearance()) {
++      max = Math.min(max * MoexConfig.stickerSize / MAX_STICKER_SIZE, Math.max(origMaxWidth, max));
++    }
+     if (specialType != SPECIAL_TYPE_NONE || (sticker != null && sticker.setId == TdConstants.TELEGRAM_ANIMATED_EMOJI_STICKER_SET_ID)) { // TODO check for dice sticker set id
+       max *= ANIMATED_EMOJI_ZOOM;
+     }
+@@ -578,7 +629,7 @@ public class TGMessageSticker extends TGMessage implements AnimatedEmojiListener
+ 
+   @Override
+   protected int getBubbleTimePartOffsetY () {
+-    return Screen.dp(4f);
++    return useStickerTimePosition(MoexConfig.STICKER_TIME_BELOW) || getStickerTimeBesideX() != -1 ? -Screen.dp(1f) : Screen.dp(4f);
+   }
+ 
+   @Override
+@@ -586,7 +637,8 @@ public class TGMessageSticker extends TGMessage implements AnimatedEmojiListener
+     final boolean isInMultiEmojiMode = stickersMaxRowSize > 1 || stickerRowsCount > 1;
+     return Math.max(isInMultiEmojiMode ? 0 : Screen.dp(56f), stickerHeight * stickerRowsCount)
+       + ((specialType == SPECIAL_TYPE_DICE || isInMultiEmojiMode) && useBubbles() && !useForward() ?
+-      getBubbleTimePartOffsetY() + getBubbleTimePartHeight() + Screen.dp(2f) : 0);
++      getBubbleTimePartOffsetY() + getBubbleTimePartHeight() + Screen.dp(2f) : 0)
++      + (useStickerTimePosition(MoexConfig.STICKER_TIME_BELOW) ? getBubbleTimePartOffsetY() + getBubbleTimePartHeight() + Screen.dp(10f) : 0);
+   }
+ 
+   @Override
+@@ -611,7 +663,7 @@ public class TGMessageSticker extends TGMessage implements AnimatedEmojiListener
+ 
+   @Override
+   protected int getAbsolutelyRealRightContentEdge (View view, int timePartWidth) {
+-    if (msg.forwardInfo != null) {
++    if (useForward()) {
+       return super.getAbsolutelyRealRightContentEdge(view, timePartWidth);
+     } else {
+       int left = findStickerLeft();
+@@ -624,6 +676,22 @@ public class TGMessageSticker extends TGMessage implements AnimatedEmojiListener
+     }
+   }
+ 
++  private int getStickerTimeBesideX () {
++    if (!useStickerTimePosition(MoexConfig.STICKER_TIME_BESIDE)) {
++      return -1;
++    }
++    int innerWidth = computeBubbleTimePartWidth(false);
++    int stickerLeft = findStickerLeft();
++    int startX = alignBubbleRight() ? stickerLeft - innerWidth - Screen.dp(10f) : stickerLeft + getContentWidth() + Screen.dp(10f);
++    return startX >= Screen.dp(6f) && startX + innerWidth + Screen.dp(6f) <= width ? startX : -1;
++  }
++
++  @Override
++  protected int getBubbleTimePartStartX (MessageView view, int innerWidth) {
++    int startX = getStickerTimeBesideX();
++    return startX != -1 ? startX : super.getBubbleTimePartStartX(view, innerWidth);
++  }
++
+   private int findStickerLeft () {
+     return isOutgoingBubble() ? (int) (useBubble() ? getContentX() : getActualRightContentEdge() - stickerWidth * stickersMaxRowSize) : getContentX();
+   }
+@@ -694,7 +762,9 @@ public class TGMessageSticker extends TGMessage implements AnimatedEmojiListener
+                 preview.disablePorterDuffColorFilter();
+                 target.disablePorterDuffColorFilter();
+               }
++              int shapeSaveCount = clipStickerShape(c, left, top, right, bottom);
+               DrawAlgorithms.drawReceiver(c, preview, target, !representation.isAnimated(), false, left, top, right, bottom);
++              ViewSupport.restoreClipPath(c, shapeSaveCount);
+             }
+           }
+           if (a == 2) {
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGMessageUnsupported.java b/app/src/main/java/org/thunderdog/challegram/data/TGMessageUnsupported.java
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGMessageUnsupported.java
+@@ -0,0 +1,123 @@
++package org.thunderdog.challegram.data;
++
++import android.graphics.Canvas;
++import android.net.Uri;
++import android.view.MotionEvent;
++import android.view.View;
++
++import androidx.annotation.Nullable;
++import androidx.annotation.StringRes;
++
++import org.drinkless.tdlib.TdApi;
++import org.thunderdog.challegram.R;
++import org.thunderdog.challegram.component.chat.MessageView;
++import org.thunderdog.challegram.component.chat.MessagesManager;
++import org.thunderdog.challegram.core.Lang;
++import org.thunderdog.challegram.loader.Receiver;
++import org.thunderdog.challegram.tool.Screen;
++
++import me.vkryl.core.StringUtils;
++import moe.kirao.mgx.utils.SystemUtils;
++import tgx.td.ChatId;
++import tgx.td.MessageId;
++
++public class TGMessageUnsupported extends TGMessageText implements TGInlineKeyboard.ClickListener {
++  private TGInlineKeyboard actionButton;
++  private @StringRes int actionStringRes;
++
++  public TGMessageUnsupported (MessagesManager context, TdApi.Message msg, TdApi.FormattedText text) {
++    super(context, msg, text);
++  }
++
++  @Nullable
++  private String buildMessageLink () {
++    long serverMessageId = MessageId.toServerMessageId(msg.id);
++    if (serverMessageId == 0 || isEventLog()) {
++      return null;
++    }
++    long chatId = msg.chatId;
++    if (ChatId.isSupergroup(chatId)) {
++      String username = tdlib.chatUsername(chatId);
++      return StringUtils.isEmpty(username) ?
++        "tg://privatepost?channel=" + ChatId.toSupergroupId(chatId) + "&post=" + serverMessageId :
++        "tg://resolve?domain=" + username + "&post=" + serverMessageId;
++    }
++    String chatParameter;
++    if (ChatId.isBasicGroup(chatId)) {
++      chatParameter = "chat_id=" + ChatId.toBasicGroupId(chatId);
++    } else if (ChatId.isPrivate(chatId)) {
++      chatParameter = "user_id=" + ChatId.toUserId(chatId);
++    } else {
++      return null;
++    }
++    return "tg://openmessage?" + chatParameter + "&message_id=" + serverMessageId + "&account_user_id=" + tdlib.myUserId();
++  }
++
++  private @StringRes int findActionStringRes () {
++    return buildMessageLink() != null ? R.string.OpenInExternalApp : 0;
++  }
++
++  @Override
++  protected void buildContent (int maxWidth) {
++    super.buildContent(maxWidth);
++    actionStringRes = findActionStringRes();
++    if (actionStringRes == 0) {
++      actionButton = null;
++      return;
++    }
++    if (actionButton == null) {
++      actionButton = new TGInlineKeyboard(this, false);
++      actionButton.setViewProvider(currentViews);
++    }
++    actionButton.setCustom(0, Lang.getString(actionStringRes), maxWidth, false, this);
++  }
++
++  private int getActionButtonY () {
++    return super.getContentHeight() + Screen.dp(6f);
++  }
++
++  @Override
++  protected void drawContent (MessageView view, Canvas c, int startX, int startY, int maxWidth, Receiver preview, Receiver receiver) {
++    super.drawContent(view, c, startX, startY, maxWidth, preview, receiver);
++    if (actionButton != null) {
++      actionButton.draw(view, c, startX, startY + getActionButtonY());
++    }
++  }
++
++  @Override
++  protected int getContentHeight () {
++    return actionButton != null ? getActionButtonY() + TGInlineKeyboard.getButtonHeight() : super.getContentHeight();
++  }
++
++  @Override
++  protected int getContentWidth () {
++    return actionButton != null ? Math.max(super.getContentWidth(), actionButton.getWidth()) : super.getContentWidth();
++  }
++
++  @Override
++  protected int getBottomLineContentWidth () {
++    return actionButton != null ? BOTTOM_LINE_EXPAND_HEIGHT : super.getBottomLineContentWidth();
++  }
++
++  @Override
++  public boolean onTouchEvent (MessageView view, MotionEvent e) {
++    if (actionButton != null && actionButton.onTouchEvent(view, e)) {
++      return true;
++    }
++    return super.onTouchEvent(view, e);
++  }
++
++  @Override
++  public boolean performLongPress (View view, float x, float y) {
++    boolean res = super.performLongPress(view, x, y);
++    return (actionButton != null && actionButton.performLongPress(view)) || res;
++  }
++
++  @Override
++  public void onClick (View view, TGInlineKeyboard keyboard, TGInlineKeyboard.Button button) {
++    String link = buildMessageLink();
++    if (link != null && !SystemUtils.openInOtherApp(Uri.parse(link))) {
++      button.showTooltip(view, R.string.NoOtherTelegramApp);
++    }
++  }
++}
+diff --git a/app/src/main/java/org/thunderdog/challegram/data/TGUser.java b/app/src/main/java/org/thunderdog/challegram/data/TGUser.java
+--- a/app/src/main/java/org/thunderdog/challegram/data/TGUser.java
++++ b/app/src/main/java/org/thunderdog/challegram/data/TGUser.java
+@@ -50,6 +50,7 @@ public class TGUser implements UserProvider {
+   private static final int FLAG_SHOW_PHONE_NUMBER = 0x40;
+   private static final int FLAG_CUSTOM_STATUS_TEXT = 0x80;
+   private static final int FLAG_CHAT_TITLE_AS_USER_NAME = 0x160;
++  private static final int FLAG_SHOW_MUTUAL = 0x200;
+ 
+   private final Tdlib tdlib;
+   private final long userId;
+@@ -133,6 +134,11 @@ public class TGUser implements UserProvider {
+     updateStatus();
+   }
+ 
++  public void setShowMutual () {
++    flags |= FLAG_SHOW_MUTUAL;
++    updateName();
++  }
++
+   public void setBoundList (@Nullable ArrayList<TGUser> boundList) {
+     this.boundList = boundList;
+   }
+@@ -293,6 +299,9 @@ public class TGUser implements UserProvider {
+     } else {
+       nameText = tdlib.chatTitle(chatId);
+     }
++    if (BitwiseUtils.hasFlag(flags, FLAG_SHOW_MUTUAL) && user != null && user.isMutualContact) {
++      nameText = "⇄ " + nameText;
++    }
+     if (!StringUtils.equalsOrBothEmpty(this.nameText, nameText)) {
+       this.nameText = nameText;
+       this.nameFake = Text.needFakeBold(nameText);
+diff --git a/app/src/main/java/org/thunderdog/challegram/mediaview/data/MediaItem.java b/app/src/main/java/org/thunderdog/challegram/mediaview/data/MediaItem.java
+--- a/app/src/main/java/org/thunderdog/challegram/mediaview/data/MediaItem.java
++++ b/app/src/main/java/org/thunderdog/challegram/mediaview/data/MediaItem.java
+@@ -1836,7 +1836,14 @@ public class MediaItem implements MessageSourceProvider, InvalidateContentProvid
+         }
+         return new TdApi.InputMessagePhoto(new TdApi.InputPhoto(file, null, null, null, 640, 640), caption, showCaptionAboveMedia, null, false);
+       case TYPE_PHOTO:
++        if (!TD.hasValidPhotoDimensions(width, height)) {
++          return new TdApi.InputMessageDocument(new TdApi.InputDocument(file, null, false), caption);
++        }
++        return new TdApi.InputMessagePhoto(new TdApi.InputPhoto(file, null, null, null, width, height), caption, showCaptionAboveMedia, null, false);
+       case TYPE_GALLERY_PHOTO:
++        if (!TD.hasValidPhotoDimensions(width, height)) {
++          return new TdApi.InputMessageDocument(new TdApi.InputDocument(file, null, false), caption);
++        }
+         return new TdApi.InputMessagePhoto(new TdApi.InputPhoto(file, null, null, null, width, height), caption, showCaptionAboveMedia, null, type == TYPE_GALLERY_PHOTO && hasSpoiler);
+       case TYPE_VIDEO:
+         return new TdApi.InputMessageVideo(new TdApi.InputVideo(file, null, null, 0, null, sourceVideo.duration, sourceVideo.width, sourceVideo.height, sourceVideo.supportsStreaming), caption, showCaptionAboveMedia, null, false);

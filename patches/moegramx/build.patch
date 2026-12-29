@@ -1,0 +1,73 @@
+From: gmanka <gmankab@gmail.com>
+Subject: [PATCH] Generate translated resources and include Gson for message details
+
+Port the changes from moeCrafters/moeGramX to Telegram X FOSS 1840.
+Retain the client branding, launcher assets and privacy policy of the base build.
+
+Upstream-base: 65d87dec04e77f9fe7307e9e7c3bb37c5cbb9364
+Upstream-commit: adcc1d8b4dc25e80d64799dc83b304f2d749cac6
+Upstream-authors: Kira Roubin, immat0x1, Vladislav Opolev
+Assisted-by: gpt-6.3 astra medium
+---
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -80,6 +80,12 @@ val generateLangFunctions = tasks.register<GenerateLangFunctions>("generateLangF
+   stringsXml.set(layout.projectDirectory.file(
+     "src/main/res/values/strings.xml"
+   ))
++  simplifiedChineseStrings.set(layout.projectDirectory.file(
++    "src/main/res/values-b+zh+Hans/moex_strings.xml"
++  ))
++  traditionalChineseStrings.set(layout.projectDirectory.file(
++    "src/main/res/values-b+zh+Hant/moex_strings.xml"
++  ))
+   colorIdJava.set(generateThemes.flatMap {
+     it.kotlinOutputDir.file(
+       "org/thunderdog/challegram/theme/ColorId.kt"
+@@ -1172,6 +1178,9 @@ dependencies {
+   // mp4parser: https://github.com/sannies/mp4parser/releases
+   implementation(libs.mp4parser.isoparser)
+ 
++  // Gson: https://github.com/google/gson/blob/main/CHANGELOG.md
++  implementation("com.google.code.gson:gson:2.15.0")
++
+   // Compiler warnings
+   compileOnly(libs.annotations.errorprone)
+   compileOnly(libs.annotations.j2objc)
+diff --git a/buildSrc/src/main/kotlin/tgx/gradle/task/GenerateLangFunctions.kt b/buildSrc/src/main/kotlin/tgx/gradle/task/GenerateLangFunctions.kt
+--- a/buildSrc/src/main/kotlin/tgx/gradle/task/GenerateLangFunctions.kt
++++ b/buildSrc/src/main/kotlin/tgx/gradle/task/GenerateLangFunctions.kt
+@@ -25,6 +25,14 @@ import kotlin.contracts.ExperimentalContracts
+ 
+ @CacheableTask
+ abstract class GenerateLangFunctions : DefaultTask() {
++  @get:InputFile
++  @get:PathSensitive(PathSensitivity.RELATIVE)
++  abstract val simplifiedChineseStrings: RegularFileProperty
++
++  @get:InputFile
++  @get:PathSensitive(PathSensitivity.RELATIVE)
++  abstract val traditionalChineseStrings: RegularFileProperty
++
+   @get:InputFile
+   @get:PathSensitive(PathSensitivity.RELATIVE)
+   abstract val stringsXml: RegularFileProperty
+@@ -49,6 +57,17 @@ abstract class GenerateLangFunctions : DefaultTask() {
+     val kotlin = validateDir(kotlinOutputDir.get().asFile)
+     val res = validateDir(resOutputDir.get().asFile)
+ 
++    // Script qualifiers are unavailable on API <= 20. Keep local moe strings
++    // available through the regional locales selected by Lang on those devices.
++    for ((source, region) in listOf(
++      simplifiedChineseStrings to "CN",
++      traditionalChineseStrings to "TW"
++    )) {
++      writeToFile(res.resolve("values-zh-r$region/moex_strings.xml")) { xml ->
++        xml.append(source.get().asFile.readText())
++      }
++    }
++
+     val strings = XmlParser().parse(stringsXml.get().asFile)
+ 
+     val generatedStrings = ArrayList<String>()
