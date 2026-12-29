@@ -1,0 +1,13 @@
+name: tinyasr
+buildsystem: simple
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+sources:
+  - sources.yml
+  - type: file
+    path: kaifogram-transcribe.rs
+    dest: src/bin
+build-commands:
+  - cargo build --offline --release --bin kaifogram-transcribe
+  - install -Dm755 target/release/kaifogram-transcribe /app/bin/kaifogram-transcribe
+  - install -Dm644 LICENSE LICENSE-EXCEPTION.md -t /app/share/licenses/tinyasr
