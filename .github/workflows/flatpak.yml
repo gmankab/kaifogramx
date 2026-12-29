@@ -24,7 +24,7 @@ jobs:
       - uses: justinthelaw/maximize-github-runner-space@v0.12.5
         with:
           cleanup-profile: max
-          skip-components: large-packages
+          skip-components: large-packages,podman
           swapfile-size: '0'
       - uses: ./.github/actions/zram
       - name: pull
