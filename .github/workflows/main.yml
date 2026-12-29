@@ -1,0 +1,16 @@
+on:
+  workflow_dispatch: {}
+  push: {}
+jobs:
+  main:
+    strategy:
+      matrix:
+        runner:
+          - name: ubuntu-26.04
+            arch: x86_64
+          - name: ubuntu-26.04-arm
+            arch: aarch64
+    name: flatpak ${{ matrix.runner.arch }}
+    uses: ./.github/workflows/flatpak.yml
+    with:
+      runner_name: ${{ matrix.runner.name }}

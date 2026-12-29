@@ -1,0 +1,51 @@
+on:
+  workflow_dispatch:
+    inputs:
+      runner_name:
+        required: true
+        type: choice
+        options:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+        default: ubuntu-26.04
+  workflow_call:
+    inputs:
+      runner_name:
+        required: true
+        type: string
+env:
+  podman_args: --detach --privileged --workdir=/build --volume=${{ github.workspace }}:/build:z
+  image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+jobs:
+  build:
+    runs-on: ${{ inputs.runner_name }}
+    steps:
+      - uses: justinthelaw/maximize-github-runner-space@v0.12.5
+        with:
+          cleanup-profile: max
+          skip-components: large-packages
+          swapfile-size: '0'
+      - run: |
+          sudo apt update
+          sudo apt install -y linux-modules-extra-$(uname -r)
+      - uses: ./.github/actions/zram
+      - name: pull
+        run: sudo podman pull $image
+      - name: build
+        run: |
+          sudo podman run $podman_args $image \
+            flatpak-builder \
+            --disable-rofiles-fuse \
+            --install-deps-from=flathub \
+            --repo=repo \
+            build io.github.gmankab.kaifogramx.yml
+      - name: bundle
+        run: |
+          sudo podman run $podman_args $image \
+            flatpak \
+            build-bundle \
+            repo \
+            kaifogramx-$(uname -m).flatpak
+      - uses: actions/upload-artifact@v7
+        with:
+          path: kaifogramx-*.flatpak
