@@ -20,6 +20,7 @@ jobs:
   build:
     runs-on: ${{ inputs.runner_name }}
     steps:
+      - uses: actions/checkout@v7
       - uses: justinthelaw/maximize-github-runner-space@v0.12.5
         with:
           cleanup-profile: max
