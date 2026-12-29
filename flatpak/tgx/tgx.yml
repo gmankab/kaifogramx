@@ -28,6 +28,7 @@ sources:
   - tgx-submodules.yml
   - penguinization.yml
   - privacy.yml
+  - preserve-deleted.yml
 build-commands:
   - touch libressl/.autogen
   - scripts/private/patch-td-impl.sh

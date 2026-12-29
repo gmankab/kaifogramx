@@ -1,0 +1,6 @@
+- type: patch
+  use-git: true
+  paths:
+    - ../../patches/preserve-deleted/history.patch
+    - ../../patches/preserve-deleted/inline.patch
+    - ../../patches/preserve-deleted/revisions.patch
