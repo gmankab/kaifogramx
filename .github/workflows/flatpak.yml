@@ -25,9 +25,6 @@ jobs:
           cleanup-profile: max
           skip-components: large-packages
           swapfile-size: '0'
-      - run: |
-          sudo apt update
-          sudo apt install -y linux-modules-extra-$(uname -r)
       - uses: ./.github/actions/zram
       - name: pull
         run: sudo podman pull $image
