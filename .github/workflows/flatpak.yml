@@ -14,7 +14,7 @@ on:
         required: true
         type: string
 env:
-  podman_args: --detach --privileged --workdir=/build --volume=${{ github.workspace }}:/build:z
+  podman_args: --privileged --workdir=/build --volume=${{ github.workspace }}:/build:z
   image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
 jobs:
   build:
